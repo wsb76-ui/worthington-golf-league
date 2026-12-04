@@ -1,6 +1,6 @@
 // WGL v2. Scope is this folder only (/v2/ on GitHub Pages).
 // Do not claim or cache anything outside that path — the live app has its own worker.
-const CACHE = 'wgl-v2-1';
+const CACHE = 'wgl-v2-8';
 
 function scopePath() {
   return new URL('./', self.location).pathname;

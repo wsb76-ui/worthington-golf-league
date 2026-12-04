@@ -324,6 +324,8 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
   color: var(--forest-deep);
 }
 .splash img { width: 72px; height: 72px; border-radius: 50%; }
+.green-topo { width: 100%; height: auto; display: block; margin: 8px 0; }
+.push-banner { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; margin-bottom: 12px; }
 .compact .holeinfo { margin-top: 8px; }
 .compact .t-display { font-size: 30px; }
 .compact .prog { margin-top: 10px; }
