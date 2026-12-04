@@ -1,5 +1,5 @@
 import { SCORE_EMAIL } from './config.js';
-import { HOLES, holesFor, parsFor, scoreRange, sideLabel, sideRange } from './course.js';
+import { HOLES, holesFor, parsFor, resumeSummary, scoreRange, sideLabel, sideRange } from './course.js';
 import { esc, html, raw, shortName, toParText } from './format.js';
 import { calendarOf, cardWeek, isLeagueNight } from './home.js';
 import { bindLive, renderBestStrip } from './live.js';
@@ -40,8 +40,7 @@ export function bindScore(root) {
   if (fav) fav.addEventListener('click', () => {
     commit({ sheet: 'savefav' });
   });
-  const clear = root.querySelector('[data-action=clear]');
-  if (clear) clear.addEventListener('click', () => {
+  const clearRound = () => {
     sess().players = [];
     sess().scores = {};
     sess().hole = 0;
@@ -49,6 +48,17 @@ export function bindScore(root) {
     sess().completedSegments = [];
     persist();
     commit({ scoreMode: 'setup' });
+  };
+  const clear = root.querySelector('[data-action=clear]');
+  if (clear) clear.addEventListener('click', clearRound);
+  const discard = root.querySelector('[data-action=discard]');
+  if (discard) discard.addEventListener('click', clearRound);
+  const resume = root.querySelector('[data-action=resume]');
+  if (resume) resume.addEventListener('click', () => {
+    sess().started = true;
+    state.scoreMode = 'hole';
+    persist();
+    commit();
   });
   root.querySelectorAll('[data-fav]').forEach(b => b.addEventListener('click', () => loadFav(+b.dataset.fav)));
   const search = root.querySelector('#setup-search');
@@ -310,6 +320,22 @@ function renderHole() {
     </div>`;
 }
 
+function resumeCard() {
+  const s = sess();
+  if (!s.started && !hasAnyScore()) return '';
+  const info = resumeSummary(s);
+  if (!info) return '';
+  return `<div class="card pad resume-card">
+    <div class="t-label">Resume round</div>
+    <div class="who mt4">${esc(info.names)}</div>
+    <p class="t-small mt4">${esc(info.side)} · on hole ${info.hole}</p>
+    <div class="row gap8 mt12">
+      <button class="btn forest" type="button" data-action="resume">Resume</button>
+      <button class="btn ghost" type="button" data-action="discard">Discard</button>
+    </div>
+  </div>`;
+}
+
 function renderSetup() {
   const favs = readFavs();
   const players = sess().players.map((p, i) => html`
@@ -325,6 +351,7 @@ function renderSetup() {
         <span></span>
       </div>
       <p class="t-small mt8">Same one-tap card as Monday night. Names stay in the order you add them. Mixed teams are fine.</p>
+      ${raw(resumeCard())}
       ${favs.length ? raw(`<div class="favs">${favs.map((f, i) => `<button class="fav" type="button" data-fav="${i}"><b>${esc(f.name)}</b><span>${esc(sideLabel(f.side))} · ${(f.players || []).length} players</span></button>`).join('')}</div>`) : ''}
       <div class="card pad mt16">
         <input id="setup-search" class="search" placeholder="Search player name" autocomplete="off">
