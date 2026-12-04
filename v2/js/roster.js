@@ -131,7 +131,11 @@ export function bindRoster(root) {
     }
   });
   root.querySelectorAll('[data-player]').forEach(b => b.addEventListener('click', () => {
-    picked = b.querySelector('b') ? b.querySelector('b').textContent : b.dataset.player;
+    // The visible label includes the bank badge ("Wes Barton 🏦 9"), so the
+    // name has to come from the attribute. textContent misses every player
+    // the popup exists for.
+    picked = b.dataset.player || '';
+    if (!picked) return;
     commit({ sheet: 'player' });
   }));
 }
