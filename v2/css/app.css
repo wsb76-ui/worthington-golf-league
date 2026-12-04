@@ -125,6 +125,7 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .pill.sage { background: var(--sage-soft); color: var(--forest); }
 .pill.clay { background: var(--clay-soft); color: var(--clay); }
 .pill.gold { background: var(--gold-soft); color: #8A6A1F; }
+.pill.slate { background: #E1E6EA; color: #4B5E6B; }
 .pill.you { height: 20px; font-size: 11px; margin-left: 4px; }
 .pill.push { margin-left: auto; }
 .seg { display: flex; background: #E9E3D1; border-radius: 13px; padding: 3px; height: 40px; }
