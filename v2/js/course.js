@@ -59,6 +59,21 @@ export function nineTitle(side) {
 }
 
 // One-tap range from the live scorecard: eagle (par−2, floored at 1) through double par.
+export function scoreShape(score, par) {
+  const delta = score - par;
+  if (delta <= -2) return 'eagle';
+  if (delta === -1) return 'birdie';
+  if (delta === 2) return 'dbl';
+  if (delta >= 3) return 'dbl2';
+  return '';
+}
+
+export function runningTotal(count, holeCount, gross, hcp) {
+  if (!count) return '';
+  if (count === holeCount) return gross + ' net ' + (gross - (+hcp || 0));
+  return 'thru ' + count + ' · ' + gross;
+}
+
 export function scoreRange(par) {
   const lo = Math.max(1, par - 2);
   const hi = par * 2;
