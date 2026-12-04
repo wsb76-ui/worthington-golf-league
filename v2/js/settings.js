@@ -1,5 +1,5 @@
 import { COMMISSIONER, NOTIFY_SCOPE } from './config.js';
-import { html } from './format.js';
+import { html, pushLabel } from './format.js';
 import { backBar } from './ui.js';
 import { commit, setIdentity, state } from './state.js';
 
@@ -58,10 +58,25 @@ export function renderSettings() {
       <div class="t-label mt20">Text size</div>
       ${rawOpts(seg('size', [['md', 'Normal'], ['lg', 'Large'], ['xl', 'Larger']]))}
       <div class="t-label mt20">Notifications</div>
-      <button class="btn ghost mt8" type="button" data-action="push">Enable notifications</button>
+      <button class="btn ghost mt8" type="button" data-action="push" ${pushNote().disabled ? rawDisabled() : ''}>${pushNote().label}</button>
       <p class="t-small mt8" id="push-note">League alerts stay inside this v2 install. They do not replace the main app.</p>
       ${state.identity === COMMISSIONER ? rawOpts('<div class="t-label mt20">Commissioner</div><a class="hub" href="../wgl-admin.html">Open admin</a>') : rawOpts('<p class="t-small mt20">Admin stays on the commissioner\'s phone.</p>')}
     </div>`;
+}
+
+function rawDisabled() { return { __raw: 'disabled' }; }
+
+function pushPermission() {
+  try {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    return Notification.permission;
+  } catch {
+    return 'unsupported';
+  }
+}
+
+function pushNote() {
+  return pushLabel(pushPermission());
 }
 
 function rawOpts(html) { return { __raw: html }; }
