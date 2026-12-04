@@ -41,6 +41,18 @@ export function playedWeeks(weeks, league) {
   return out;
 }
 
+// Monday: tonight and the next two league dates. Any other day: the last
+// league date plus the next two, so a late card can still name last night.
+export function nearestLeagueDates(calendar, today) {
+  const sorted = (calendar || []).filter(c => c && c.date).slice().sort((a, b) => a.date < b.date ? -1 : 1);
+  if (!sorted.length) return [];
+  const monday = today && new Date(today + 'T12:00:00').getDay() === 1;
+  let idx = sorted.findIndex(c => c.date >= today);
+  if (idx < 0) idx = sorted.length;
+  const start = monday ? idx : Math.max(0, idx - 1);
+  return sorted.slice(start, start + 3);
+}
+
 export function weekForDate(league, iso) {
   if (!iso) return null;
   const hit = calendarOf(league).find(c => c.date === iso);
