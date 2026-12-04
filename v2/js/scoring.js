@@ -54,6 +54,48 @@ export function teamStandings(weeks) {
   return { rows, lastReg, byTeam };
 }
 
+export function payoutWeeks(weeklyPayouts) {
+  const book = weeklyPayouts || {};
+  return Object.keys(book)
+    .map(Number)
+    .filter(week => {
+      const payout = book[week];
+      if (!payout || !Number.isFinite(week)) return false;
+      const skins = payout.skins && payout.skins.length;
+      const low = payout.lowNet && payout.lowNet.player;
+      return !!(skins || low);
+    })
+    .sort((a, b) => b - a);
+}
+
+function payoutAmount(amount) {
+  const value = parseFloat(String(amount ?? '').replace(/[^0-9.]/g, ''));
+  return value > 0 ? value : 0;
+}
+
+// Season money is the sum of skins and low-net payouts. The original list
+// waits until two weeks have a result, then shows the top ten.
+export function moneyLeaders(weeklyPayouts, limit = 10) {
+  const book = weeklyPayouts || {};
+  const weeks = payoutWeeks(book);
+  if (weeks.length < 2) return [];
+  const totals = {};
+  const add = (name, amount) => {
+    const value = payoutAmount(amount);
+    if (!name || !value) return;
+    totals[name] = (totals[name] || 0) + value;
+  };
+  for (const week of weeks) {
+    const payout = book[week];
+    for (const skin of payout.skins || []) add(skin.player, skin.amount);
+    if (payout.lowNet) add(payout.lowNet.player, payout.lowNet.amount);
+  }
+  return Object.entries(totals)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([name, amount], i) => ({ name, amount, rank: i + 1 }));
+}
+
 export function lowHandicapName(roster, team) {
   let best = null;
   for (const [name, info] of Object.entries(roster || {})) {

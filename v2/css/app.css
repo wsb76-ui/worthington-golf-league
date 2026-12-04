@@ -165,6 +165,15 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .skin, .ev2 { min-height: 52px; }
 .me { background: rgba(141,165,134,.16); }
 .rk { width: 22px; font-weight: 600; color: var(--muted); }
+.wk { width: 54px; text-align: right; font-weight: 600; flex-shrink: 0; }
+.wk.short { color: var(--clay); }
+.stand-head { display: flex; align-items: center; gap: 12px; padding: 12px 18px 0; }
+.stand-head span:first-child { width: 22px; flex-shrink: 0; }
+.stand-head span:nth-child(2) { flex: 1; }
+.stand-head span:nth-child(3) { width: 54px; text-align: right; }
+.stand-head span:nth-child(4) { width: 72px; text-align: right; }
+.pad-lab { display: block; padding: 14px 18px 4px; }
+.week-lab { display: block; padding: 12px 18px 0; }
 .total { font-weight: 600; font-size: 17px; }
 .cutline {
   display: flex; align-items: center; gap: 8px; padding: 0 18px; height: 26px;
