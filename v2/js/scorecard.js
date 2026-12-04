@@ -5,6 +5,7 @@ import { calendarOf, cardWeek, isLeagueNight } from './home.js';
 import { bindLive, renderBestStrip } from './live.js';
 import { commit, go, readFavs, saveFav, saveSession, state } from './state.js';
 import { postScript } from './api.js';
+import { assembleSubmission, buildSegmentEntries, scoresForPlayer, skippedNote, submitBlockReason, summarizeScores } from './card-payload.js';
 import { svg } from './ui.js';
 import { attachStrip, gpsStripHtml, noteHole } from './gps.js';
 
@@ -47,6 +48,8 @@ export function bindScore(root) {
     sess().hole = 0;
     sess().started = false;
     sess().completedSegments = [];
+    sess().cardId = '';
+    sess().cardFp = '';
     persist();
     commit({ scoreMode: 'setup' });
   });
@@ -79,6 +82,8 @@ export function bindScore(root) {
   if (back) back.addEventListener('click', () => commit({ scoreMode: 'hole' }));
   const submit = root.querySelector('[data-action=submit]');
   if (submit) submit.addEventListener('click', () => submitCard(root));
+  const email = root.querySelector('[data-action=email-card]');
+  if (email) email.addEventListener('click', () => emailCard());
   const nine = root.querySelector('[data-action=second-nine]');
   if (nine) nine.addEventListener('click', addSecondNine);
   root.querySelectorAll('[data-purpose]').forEach(b => b.addEventListener('click', () => {
@@ -348,17 +353,20 @@ function segmentBlock(side, scoreMap, editable) {
   const pars = parsFor(side);
   const holes = holesFor(side);
   return sess().players.map(p => {
-    const scores = scoreMap[p.name] || Array(pars.length).fill(null);
-    const filled = scores.every(v => v != null);
-    const gross = scores.reduce((a, b) => a + (b || 0), 0);
-    const net = gross - (+p.hcp || 0);
+    const scores = scoresForPlayer(scoreMap, p.name, pars.length);
+    const summary = summarizeScores(scores, p.hcp);
     const dots = scores.map((s, i) => `<span class="hd ${dotClass(s, pars[i])}">${s == null ? '·' : s}</span>`).join('');
     const tag = (p.purpose && p.purpose !== 'league_night') ? (' · ' + purposeLabel(p.purpose)) : '';
+    const label = summary.empty
+      ? 'No scores'
+      : summary.complete
+        ? (summary.gross + ' gross · ' + summary.net + ' net')
+        : 'Incomplete';
     return html`
       <div class="rev">
         <div class="row between">
           <span class="who">${p.name}<span class="t-small">${tag}</span></span>
-          <span class="num ${filled ? '' : 'warn'}">${filled ? (gross + ' gross · ' + net + ' net') : 'Incomplete'}</span>
+          <span class="num ${summary.complete ? '' : 'warn'}">${label}</span>
         </div>
         <div class="dots">${raw(dots)}</div>
         ${editable ? raw(`<div class="purpose-row">
@@ -385,6 +393,9 @@ function purposeLabel(type) {
 }
 
 function renderReview() {
+  const parts = draftParts();
+  const reason = submitBlockReason(parts);
+  const note = skippedNote(parts);
   const blocks = sess().completedSegments.map(seg => segmentBlock(seg.side, seg.scores, false)).join('')
     + segmentBlock(sess().side, sess().scores, true);
   const other = sess().side === 'back' ? 'Front' : 'Back';
@@ -400,9 +411,12 @@ function renderReview() {
       <p class="t-small mt8">Week ${wk} · ${sideLabel(sess().side)} · ${sess().players.length} player${sess().players.length === 1 ? '' : 's'}</p>
       <div class="card mt16">${raw(blocks)}</div>
       ${canAdd ? raw(`<button class="btn ghost mt12" type="button" data-action="second-nine">Play the ${other} 9 too</button>`) : ''}
-      <button class="btn forest mt16" type="button" data-action="submit" id="submit-btn">Submit card to the league</button>
+      <p class="t-small mt12" ${note ? '' : raw('hidden')}>${note}</p>
+      <p class="err mt12" ${reason ? '' : raw('hidden')}>${reason}</p>
+      <button class="btn forest mt16" type="button" data-action="submit" id="submit-btn" ${reason ? raw('disabled') : ''}>Submit card to the league</button>
       <p id="submit-status" class="status-line" hidden></p>
-      <p class="t-small mt8">The commissioner sees the card before it is official. If the network fails, your mail app opens with the same scores.</p>
+      <button class="btn ghost mt12" type="button" data-action="email-card" id="email-backup" hidden>Email this card instead</button>
+      <p class="t-small mt8">Submit sends this card to the league. Email is a backup you choose after a send that was not confirmed.</p>
     </div>`;
 }
 
@@ -532,51 +546,49 @@ function applyType(type, date) {
   commit({ sheet: null, scoreMode: 'review' });
 }
 
-function buildSegment(side, scoreMap, purposes) {
-  const holes = holesFor(side);
+function draftParts() {
+  const session = sess();
+  const chunks = [
+    ...session.completedSegments.map(seg => ({
+      side: seg.side,
+      holes: holesFor(seg.side),
+      scoreMap: seg.scores,
+      purposes: seg.purposes
+    })),
+    {
+      side: session.side,
+      holes: holesFor(session.side),
+      scoreMap: session.scores,
+      purposes: null
+    }
+  ];
+  return chunks.map(chunk => buildSegmentEntries({
+    side: chunk.side,
+    holes: chunk.holes,
+    players: session.players,
+    scoreMap: chunk.scoreMap,
+    purposes: chunk.purposes,
+    fallbackTargetWeek: session.targetWeek
+  }));
+}
+
+function cardMeta() {
   return {
-    side,
-    entries: sess().players.map(p => {
-      const s = scoreMap[p.name] || Array(holes.length).fill(null);
-      const gross = s.reduce((a, b) => a + (b || 0), 0);
-      const scores = {};
-      holes.forEach((h, i) => { scores[h] = s[i] == null ? null : s[i]; });
-      const pp = purposes && purposes[p.name]
-        ? purposes[p.name]
-        : { purpose: p.purpose || 'league_night', targetDate: p.targetDate || null };
-      return {
-        name: p.name,
-        team: p.team,
-        hcp: p.hcp,
-        purpose: pp.purpose || 'league_night',
-        targetDate: pp.targetDate || null,
-        targetWeek: (pp.purpose === 'play_ahead' ? (pp.targetWeek || sess().targetWeek || null) : null),
-        side,
-        gross,
-        net: gross - p.hcp,
-        scores
-      };
-    })
+    week: cardWeek(state.league, sess().targetDate),
+    date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+    cardType: sess().cardType || 'league_night'
   };
 }
 
-function payload() {
-  const wk = cardWeek(state.league, sess().targetDate);
-  const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  const segments = [
-    ...sess().completedSegments.map(seg => buildSegment(seg.side, seg.scores, seg.purposes)),
-    buildSegment(sess().side, sess().scores, null)
-  ];
-  return {
-    week: wk,
-    date: today,
-    cardType: sess().cardType || 'league_night',
-    segments
-  };
+function preparedCard() {
+  return assembleSubmission(draftParts(), cardMeta(), {
+    cardId: sess().cardId || '',
+    fp: sess().cardFp || ''
+  });
 }
 
 function emailBody(data) {
-  let body = `WGL Card — Week ${data.week}\nDate: ${data.date}\n\n`;
+  let body = `WGL Card — Week ${data.week}\nDate: ${data.date}\nCard id: ${data.cardId}\n\n`;
   for (const seg of data.segments) {
     const sideLbl = seg.side === 'back' ? 'BACK 9 (Holes 10–18)' : seg.side === '18' ? '18 HOLES' : 'FRONT 9 (Holes 1–9)';
     body += `=== ${sideLbl} ===\n`;
@@ -589,36 +601,80 @@ function emailBody(data) {
   return body;
 }
 
+function unconfirmedMessage(err) {
+  if (err && err.rejected) {
+    const detail = err.body && err.body.error ? String(err.body.error) : '';
+    const short = detail.length > 180 ? detail.slice(0, 177) + '…' : detail;
+    return 'The league server rejected this card' + (short ? ': ' + short : '.');
+  }
+  if (err && err.name === 'AbortError') {
+    return 'Timed out waiting for the league server. This card was not confirmed, and it may still have arrived. Sending it again can flag both copies for the commissioner. Use email only if you are sure it did not go through.';
+  }
+  return 'The league server did not confirm this card. It may still have arrived. Sending it again can flag both copies for the commissioner. Use email only if you are sure it did not go through.';
+}
+
+let submitLock = false;
+
+function emailCard() {
+  const built = preparedCard();
+  if (!built.ok) return;
+  sess().cardId = built.cardId;
+  sess().cardFp = built.fp;
+  persist();
+  const data = built.payload;
+  const sub = encodeURIComponent('WGL Card Wk' + data.week + ' – ' + data.date);
+  window.location.href = `mailto:${SCORE_EMAIL}?subject=${sub}&body=${encodeURIComponent(emailBody(data))}`;
+}
+
 async function submitCard(root) {
+  if (submitLock) return;
+  const built = preparedCard();
   const btn = root.querySelector('#submit-btn');
   const status = root.querySelector('#submit-status');
+  const emailBtn = root.querySelector('#email-backup');
+  if (!built.ok) {
+    if (status) {
+      status.hidden = false;
+      status.className = 'err mt8';
+      status.textContent = built.reason;
+    }
+    return;
+  }
+  submitLock = true;
   if (btn) btn.disabled = true;
+  if (emailBtn) emailBtn.hidden = true;
   if (status) {
     status.hidden = false;
+    status.className = 'status-line';
     status.textContent = 'Sending…';
   }
-  const data = payload();
+  sess().cardId = built.cardId;
+  sess().cardFp = built.fp;
+  persist();
   try {
-    const out = await postScript(data);
-    const rows = out && out.rows;
-    const dupes = out && out.dupes;
-    state.submitNote = out && out.ok
-      ? ('Card received — ' + (rows || 0) + ' score' + (rows === 1 ? '' : 's') + ' recorded.'
-        + (dupes ? ' ' + dupes + ' flagged for the commissioner as a possible duplicate.' : ''))
-      : 'Card submitted.';
+    const out = await postScript(built.payload);
+    const rows = out.rows;
+    const dupes = out.dupes;
+    state.submitNote = 'Card received — ' + (rows || 0) + ' score' + (rows === 1 ? '' : 's') + ' recorded.'
+      + (dupes ? ' ' + dupes + ' flagged for the commissioner as a possible duplicate.' : '');
     sess().players = [];
     sess().scores = {};
     sess().hole = 0;
     sess().started = false;
     sess().completedSegments = [];
+    sess().cardId = '';
+    sess().cardFp = '';
     persist();
+    submitLock = false;
     commit({ scoreMode: 'review', sheet: null });
   } catch (err) {
-    if (status) status.textContent = 'Network problem — opening email backup…';
+    submitLock = false;
     if (btn) btn.disabled = false;
-    const sub = encodeURIComponent('WGL Card Wk' + data.week + ' – ' + data.date);
-    setTimeout(() => {
-      window.location.href = `mailto:${SCORE_EMAIL}?subject=${sub}&body=${encodeURIComponent(emailBody(data))}`;
-    }, 600);
+    if (status) {
+      status.hidden = false;
+      status.className = 'err mt8';
+      status.textContent = unconfirmedMessage(err);
+    }
+    if (emailBtn) emailBtn.hidden = false;
   }
 }

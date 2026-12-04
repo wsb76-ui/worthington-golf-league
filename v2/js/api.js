@@ -58,14 +58,36 @@ function seasonYear(published) {
   return dates.length ? +dates[0].slice(0, 4) : null;
 }
 
-export async function postScript(payload) {
+// The scoring engine answers a saved card with JSON {ok:true, ...}
+// and a rejected one with {ok:false, error}. An HTML error page, a
+// redirect body, or JSON that never says ok:true is not a save.
+export function parseScriptReply(httpOk, text) {
+  let body = null;
+  if (typeof text === 'string' && text.trim()) {
+    try { body = JSON.parse(text); } catch { body = null; }
+  }
+  return { confirmed: !!(httpOk && body && body.ok === true), body };
+}
+
+export async function postScript(payload, { timeoutMs = 30000 } = {}) {
   const form = new URLSearchParams();
   form.append('data', JSON.stringify(payload));
-  const resp = await fetch(SCRIPT_URL, { method: 'POST', body: form });
-  let out = null;
-  try { out = await resp.json(); } catch { /* non-json still counts as delivered if HTTP ok */ }
-  if (out && out.ok === false) throw new Error(out.error || 'Server rejected the card');
-  return out;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(SCRIPT_URL, { method: 'POST', body: form, signal: ctrl.signal });
+    const parsed = parseScriptReply(resp.ok, await resp.text());
+    if (!parsed.confirmed) {
+      const err = new Error((parsed.body && parsed.body.error) || 'The league server did not confirm this was saved.');
+      err.confirmed = false;
+      err.rejected = !!(parsed.body && parsed.body.ok === false);
+      err.body = parsed.body;
+      throw err;
+    }
+    return parsed.body;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchLive() {
