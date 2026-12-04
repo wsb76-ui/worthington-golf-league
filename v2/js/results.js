@@ -80,7 +80,7 @@ export function renderResults() {
       <button class="row between link-row" type="button" data-action="teams">
         <span>All team scores</span><span class="chev">${state.resultsOpen ? '▾' : '›'}</span>
       </button>
-      ${state.resultsOpen ? raw(allTeams(board, week)) : ''}
+      ${state.resultsOpen ? raw(allTeams(board, week, pay)) : ''}
     </div>`;
 }
 
@@ -147,16 +147,42 @@ function yourNight(me, data, board) {
     </div>`;
 }
 
-function allTeams(board, week) {
+export function playerMarks(team, payout) {
+  const skins = new Set(((payout && payout.skins) || []).map(s => s.player));
+  const low = (payout && payout.lowNet && payout.lowNet.player) || '';
+  return (team.rows || []).map(p => ({
+    name: p.name,
+    hcp: p.hcp,
+    grp: p.grp,
+    dns: !!p.dns,
+    net: p.dns ? null : p.net,
+    counting: !p.dns && team.counting.has(p.name),
+    skins: skins.has(p.name),
+    lowNet: !!low && p.name === low
+  }));
+}
+
+function allTeams(board, week, payout) {
   return board.map(t => {
-    const players = t.rows.filter(r => !r.dns).map(p => {
-      const counts = t.counting.has(p.name);
+    const players = playerMarks(t, payout).map(p => {
+      const tags = [
+        p.skins ? '<span class="tag skins">SKINS</span>' : '',
+        p.lowNet ? '<span class="tag lownet">LOW NET</span>' : '',
+        !p.dns && !p.counting ? '<span class="tag miss">non-counting</span>' : ''
+      ].join('');
+      const name = `<span class="who-line"><span>${esc(p.name)}</span>${tags}</span>`;
+      const hcp = `<span class="hcp-mini num">${p.hcp == null || p.hcp === '' ? '—' : esc(p.hcp)}</span>`;
+      const net = `<span class="num">${p.dns ? 'DNS' : p.net}</span>`;
+      if (p.dns) return `<div class="player-line dns">${name}${hcp}${net}</div>`;
       const grp = p.grp != null ? ` data-grp="${p.grp}"` : '';
-      return `<button class="player-line ${counts ? '' : 'dim'}" type="button" data-open-card data-week="${week}" data-team="${t.team}"${grp} data-name="${esc(p.name)}"><span>${esc(p.name)}</span><span class="num">${p.net}</span></button>`;
+      const dim = p.counting ? '' : ' dim';
+      return `<button class="player-line${dim}" type="button" data-open-card data-week="${week}" data-team="${t.team}"${grp} data-name="${esc(p.name)}">${name}${hcp}${net}</button>`;
     }).join('');
     const pen = t.missing ? ` · includes +${t.missing * 50}` : '';
+    const cols = '<div class="player-line cols" aria-hidden="true"><span>Player</span><span class="hcp-mini">HCP</span><span>Net</span></div>';
     return `<div class="card flush mt8">
       <button class="team-hd" type="button" data-open-card data-week="${week}" data-team="${t.team}"><span>Team ${t.team}</span><span class="num">${t.total} net${pen}</span></button>
+      ${cols}
       ${players || '<div class="empty">No cards</div>'}
     </div>`;
   }).join('');

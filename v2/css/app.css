@@ -199,8 +199,16 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .chev { color: var(--faint); }
 .team-hd, .player-line { display: flex; justify-content: space-between; padding: 10px 18px; }
 .team-hd { font-weight: 600; border-bottom: 1px solid var(--line); }
-.player-line { font-size: 14px; }
+.player-line { font-size: 14px; align-items: center; gap: 8px; }
 .player-line.dim { opacity: .45; }
+.player-line.dns { opacity: .38; }
+.player-line.cols { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; padding-bottom: 0; }
+.who-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.hcp-mini { width: 36px; text-align: center; color: var(--muted); flex-shrink: 0; }
+.tag { font-size: 10px; font-weight: 700; letter-spacing: .04em; border-radius: 4px; padding: 1px 5px; line-height: 1.4; }
+.tag.skins { background: var(--gold-soft); color: #8A6A1F; }
+.tag.lownet { background: var(--sage-soft); color: var(--forest); }
+.tag.miss { color: var(--faint); font-weight: 600; letter-spacing: 0; }
 .date { width: 44px; text-align: center; }
 .date .d { font-size: 22px; font-weight: 600; line-height: 1; }
 .date .m { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
