@@ -1,5 +1,10 @@
 // Public endpoints the live app already calls. No secrets.
 export const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx4vADa-QnAHP7QeHz6mN7lxA1Q24Ny7Z0GiDzFFg7nMqY35Uh54kS2C61JUYU87pj23g/exec';
+// Shadow web app for the v2 copy of the scoring engine. Replace this with that
+// deployment's /exec URL before the beta group plays. Set it to '' to send
+// cards to the original script only (cutover, or before the copy exists).
+export const SHADOW_SCRIPT_URL = 'https://example.invalid/wgl-v2-shadow';
+export const SHADOW_TIMEOUT_MS = 8000;
 export const DATA_URL = 'https://raw.githubusercontent.com/wsb76-ui/worthington-golf-league/main/wgl-data.json';
 export const FALLBACK_DATA_URL = new URL('../../wgl-data.json', import.meta.url).href;
 export const VERIFIED_WEEKS_URL = new URL('../data/verified-weeks.json', import.meta.url).href;

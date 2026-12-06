@@ -4,7 +4,7 @@ import { esc, html, raw, shortName, todayISO } from './format.js';
 import { calendarOf, cardWeek, defaultCardSide, defaultSideWeek, isLeagueNight, nearestLeagueDates } from './home.js';
 import { bindLive, renderBestStrip } from './live.js';
 import { commit, go, readFavs, readHistory, rememberRound, roundFromSession, saveFav, saveSession, state } from './state.js';
-import { postScript } from './api.js';
+import { submitScorecard } from './api.js';
 import { bindPasscode, passcodeFormHtml, readPasscode, withPasscode } from './passcode.js';
 import { assembleSubmission, buildSegmentEntries, scoresForPlayer, skippedNote, submitBlockReason, summarizeScores } from './card-payload.js';
 import { svg } from './ui.js';
@@ -771,7 +771,7 @@ async function submitCard(root) {
   sess().cardFp = built.fp;
   persist();
   try {
-    const out = await postScript(withPasscode(built.payload));
+    const out = await submitScorecard(withPasscode(built.payload));
     const rows = out.rows;
     const dupes = out.dupes;
     rememberRound(roundFromSession(sess(), historyDate()));

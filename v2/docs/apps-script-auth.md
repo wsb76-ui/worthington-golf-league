@@ -4,7 +4,9 @@ v2 no longer reads phone numbers from `wgl-data.json`. It asks for one shared le
 
 This file is the change to paste into the Apps Script project. Do not commit the engine, the hashes, the passcode, the PINs, or any phone numbers.
 
-The original app still reads phones from `wgl-data.json` and still posts scorecards with no passcode. Leave both of those working until v2 replaces it. A Script Property is the switch.
+During the beta, paste this into the **v2 copy** of the script only. The original script stays the official scorer and does not grow a passcode gate. v2 still sends `passcode` on the official post; the current engine ignores fields it does not read, so that extra field does not change official scoring. The shadow copy is the one that checks it. See `v2/docs/shadow-script.md`.
+
+The original app still reads phones from `wgl-data.json` and still posts scorecards with no passcode. Leave both of those working until v2 replaces it. On the shadow copy, `REQUIRE_SCORE_PASSCODE` can be `true` once the forwarder below is in place, because original-app copies are tagged `source: "orig-app"` and skip the passcode check. A v2 post must match.
 
 ## Script Properties
 

@@ -1,4 +1,4 @@
-import { fetchLive, leagueDataChanged, loadLeagueJson, loadVerifiedWeeks, mergeWeeks, shouldRefreshLeague } from './api.js';
+import { fetchLive, leagueDataChanged, loadLeagueJson, loadVerifiedWeeks, mergeWeeks, retryShadowQueue, shouldRefreshLeague } from './api.js';
 import { setAsOf } from './format.js';
 import { bindHome, isLeagueNight, refreshWeather, renderHome } from './home.js';
 import { bindIdentity, renderIdentity } from './identity.js';
@@ -157,7 +157,12 @@ async function loadLeague({ force = false } = {}) {
   }
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') retryShadowQueue();
+});
+
 async function boot() {
+  retryShadowQueue();
   await loadLeague({ force: true });
   refreshWeather();
   refreshLive();
