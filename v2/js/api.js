@@ -15,19 +15,36 @@ export async function loadVerifiedWeeks() {
   }
 }
 
+// Phone numbers are not part of the public league file. Drop them on the way
+// in, including an offline cache that was saved before this rule.
+export function stripPublicPhones(league) {
+  if (!league || typeof league !== 'object' || !league.players || typeof league.players !== 'object') return league;
+  const players = {};
+  for (const [name, info] of Object.entries(league.players)) {
+    if (!info || typeof info !== 'object') {
+      players[name] = info;
+      continue;
+    }
+    const next = { ...info };
+    delete next.phone;
+    players[name] = next;
+  }
+  return { ...league, players };
+}
+
 export async function loadLeagueJson() {
   const stamp = Date.now();
   try {
-    const json = await fetchJson(DATA_URL + '?t=' + stamp);
+    const json = stripPublicPhones(await fetchJson(DATA_URL + '?t=' + stamp));
     cacheLeague(json);
     return { json, source: 'live' };
   } catch { /* raw github blocked or offline */ }
   try {
-    const json = await fetchJson(FALLBACK_DATA_URL + '?t=' + stamp);
+    const json = stripPublicPhones(await fetchJson(FALLBACK_DATA_URL + '?t=' + stamp));
     cacheLeague(json);
     return { json, source: 'repo' };
   } catch { /* local file missing */ }
-  const cached = readLeagueCache();
+  const cached = stripPublicPhones(readLeagueCache());
   if (cached) return { json: cached, source: 'cache' };
   throw new Error('League data is unavailable offline.');
 }

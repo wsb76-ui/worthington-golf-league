@@ -9,6 +9,7 @@ import { bindSchedule, bindSignup, renderDay, renderOuting, renderSchedule } fro
 import { bindCardType, bindSaveFav, bindScore, renderCardType, renderSaveFav, renderScore } from './scorecard.js';
 import { bindStandings, renderStandings } from './standings.js';
 import { renderNews } from './news.js';
+import { bindPasscode } from './passcode.js';
 import { bindRoster, renderPlayer, renderRoster } from './roster.js';
 import { renderMy } from './my.js';
 import { bindSettings, enablePush, renderSettings } from './settings.js';
@@ -122,6 +123,7 @@ function bindOverlay(root) {
   if (state.sheet === 'welcome') bindWelcome(root);
   if (state.sheet === 'alerts') bindAlerts(root);
   if (state.sheet === 'live') bindLive(root);
+  if (state.sheet === 'player') bindPasscode(root);
 }
 
 subscribe(draw);

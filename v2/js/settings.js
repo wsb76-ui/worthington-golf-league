@@ -1,5 +1,6 @@
 import { COMMISSIONER, NOTIFY_SCOPE } from './config.js';
 import { html } from './format.js';
+import { bindPasscode, passcodeFormHtml, readPasscode } from './passcode.js';
 import { backBar } from './ui.js';
 import { commit, setIdentity, state } from './state.js';
 
@@ -57,6 +58,9 @@ export function renderSettings() {
       ${rawOpts(seg('font', [['classic', 'Classic'], ['rounded', 'Rounded'], ['serif', 'Serif']]))}
       <div class="t-label mt20">Text size</div>
       ${rawOpts(seg('size', [['md', 'Normal'], ['lg', 'Large'], ['xl', 'Larger']]))}
+      <div class="t-label mt20">League passcode</div>
+      <p class="t-small mt8">${readPasscode() ? 'Saved on this phone. Scorecards send it with the card. Clear it to enter a different one.' : 'One code for the league. Saving it here unlocks phone numbers and lets a scorecard through.'}</p>
+      ${rawOpts(passcodeFormHtml({ id: 'league-pass-settings', submitLabel: readPasscode() ? 'Replace passcode' : 'Save passcode', allowClear: true }))}
       <div class="t-label mt20">Notifications</div>
       <button class="btn ghost mt8" type="button" data-action="push">Enable notifications</button>
       <p class="t-small mt8" id="push-note">League alerts stay inside this v2 install. They do not replace the main app.</p>
@@ -78,6 +82,7 @@ export function bindSettings(root) {
   if (sel) sel.addEventListener('change', () => setIdentity(sel.value));
   const push = root.querySelector('[data-action=push]');
   if (push) push.addEventListener('click', () => enablePush(root));
+  bindPasscode(root);
 }
 
 export async function enablePush(root) {
