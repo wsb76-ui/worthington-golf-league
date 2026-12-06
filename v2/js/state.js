@@ -20,6 +20,8 @@ function blankSession() {
     scores: {},
     hole: 0,
     side: 'back',
+    eighteen: false,
+    sideChosen: false,
     cardType: 'league_night',
     targetDate: null,
     started: false,
@@ -237,7 +239,7 @@ export function roundFromSession(session, dateLabel) {
   return {
     date: dateLabel || '',
     players,
-    side: session.side || 'back',
+    side: session.eighteen ? '18' : (session.side || 'back'),
     summary
   };
 }

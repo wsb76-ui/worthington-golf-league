@@ -1,5 +1,5 @@
 import { COURSE, FIRST_TEE } from './config.js';
-import { sideForWeek, sideLabel } from './course.js';
+import { leagueSide, sideLabel } from './course.js';
 import { html, monthKey, raw, weekdayShort } from './format.js';
 import { calendarOf, isLeagueNight, leagueContext } from './home.js';
 import { postScript } from './api.js';
@@ -70,7 +70,7 @@ function buildEvents(ctx) {
   const weeks = state.weeks || {};
   const rows = ctx.cal.map(c => {
     const week = +c.week;
-    const side = sideLabel(sideForWeek(week));
+    const side = sideLabel(leagueSide(state.league, week));
     const posted = !!((weeks[week] && weeks[week].players) || []).length;
     let title = 'Week ' + week;
     let sub = side;

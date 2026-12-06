@@ -4,7 +4,7 @@ import { seasonChampion, teamStandings, weekBoard } from './scoring.js';
 import { avatarTone } from './format.js';
 import { commit, state } from './state.js';
 import { backBar } from './ui.js';
-import { sideForWeek, sideLabel } from './course.js';
+import { leagueSide, sideLabel } from './course.js';
 import { roundName, weekTitle } from './format.js';
 
 export function latestWeek(weeks) {
@@ -45,7 +45,7 @@ export function renderResults() {
   const low = pay.lowNet || null;
   const pot = skins.reduce((s, sk) => s + (parseFloat(sk.amount) || 0), 0) + (low && parseFloat(low.amount) || 0);
   const round = roundName(week);
-  const side = sideLabel(sideForWeek(week));
+  const side = sideLabel(leagueSide(state.league, week));
   const title = round ? (round + ' · ' + side) : ('Week ' + week + ' · ' + side);
   const lowLabel = +week === 19 ? 'Champions' : 'Low team';
   const nums = Object.keys(weeks).map(Number).filter(w => (weeks[w].players || []).length).sort((a, b) => b - a);

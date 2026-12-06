@@ -1,7 +1,7 @@
 import { SCORE_EMAIL, TZ } from './config.js';
 import { HOLES, holesFor, parsFor, resumeSummary, runningTotal, scoreRange, scoreShape, sideLabel, sideRange } from './course.js';
 import { esc, html, raw, shortName, todayISO } from './format.js';
-import { calendarOf, cardWeek, isLeagueNight, nearestLeagueDates } from './home.js';
+import { calendarOf, cardWeek, defaultCardSide, defaultSideWeek, isLeagueNight, nearestLeagueDates } from './home.js';
 import { bindLive, renderBestStrip } from './live.js';
 import { commit, go, readFavs, readHistory, rememberRound, roundFromSession, saveFav, saveSession, state } from './state.js';
 import { postScript } from './api.js';
@@ -47,6 +47,8 @@ export function bindScore(root) {
     sess().hole = 0;
     sess().started = false;
     sess().completedSegments = [];
+    sess().eighteen = false;
+    sess().sideChosen = false;
     sess().cardId = '';
     sess().cardFp = '';
     persist();
@@ -166,8 +168,13 @@ function removePlayer(i) {
 
 function setSide(side) {
   if (sess().started && hasAnyScore()) return;
-  sess().side = side;
-  const n = holesFor(side).length;
+  // 18 holes is front, then the back, with this same group. It is chosen here,
+  // not added after the round has started.
+  sess().sideChosen = true;
+  sess().eighteen = side === '18';
+  sess().side = side === '18' ? 'front' : side;
+  sess().completedSegments = [];
+  const n = holesFor(sess().side).length;
   for (const p of sess().players) {
     const prev = sess().scores[p.name] || [];
     const next = Array(n).fill(null);
@@ -197,7 +204,9 @@ function startRound() {
 }
 
 function loadGroup(side, names) {
-  sess().side = side || 'back';
+  sess().sideChosen = true;
+  sess().eighteen = side === '18';
+  sess().side = side === '18' ? 'front' : (side || 'back');
   sess().players = [];
   sess().scores = {};
   sess().started = false;
@@ -237,17 +246,55 @@ function pick(pi, score) {
   commit();
 }
 
+function frontNineComplete() {
+  const holes = holesFor('front');
+  return sess().players.length > 0 && sess().players.every(p => {
+    const row = sess().scores[p.name] || [];
+    return holes.every((_, i) => row[i] != null && row[i] !== '');
+  });
+}
+
+function rollToBackNine() {
+  if (!sess().eighteen || sess().side !== 'front' || sess().completedSegments.length) return false;
+  if (!frontNineComplete()) return false;
+  const purposes = {};
+  for (const p of sess().players) {
+    purposes[p.name] = {
+      purpose: p.purpose || sess().cardType || 'league_night',
+      targetDate: p.targetDate || sess().targetDate || null,
+      targetWeek: p.targetWeek || null
+    };
+  }
+  sess().completedSegments.push({
+    side: 'front',
+    scores: JSON.parse(JSON.stringify(sess().scores)),
+    purposes
+  });
+  sess().side = 'back';
+  sess().hole = 0;
+  const n = holesFor('back').length;
+  for (const p of sess().players) sess().scores[p.name] = Array(n).fill(null);
+  persist();
+  commit({ scoreMode: 'hole', sheet: null });
+  return true;
+}
+
 function nav(dir) {
   const holes = holesFor(sess().side);
   const next = sess().hole + dir;
   if (next < 0) return;
-  if (next >= holes.length) { openReview(); return; }
+  if (next >= holes.length) {
+    if (rollToBackNine()) return;
+    openReview();
+    return;
+  }
   sess().hole = next;
   persist();
   commit();
 }
 
 function openReview() {
+  if (rollToBackNine()) return;
   state.cardTypeStep = 1;
   commit({ sheet: 'cardtype' });
 }
@@ -313,7 +360,7 @@ function renderHole() {
     <div class="score-top ${showLive ? 'compact' : ''}">
       <div class="hdr row between">
         <button class="back" type="button" data-action="home">‹ Home</button>
-        <span class="pill sage">${sideLabel(sess().side)}</span>
+        <span class="pill sage">${sess().eighteen ? '18 holes · ' + sideLabel(sess().side) : sideLabel(sess().side)}</span>
         <button class="text-btn" type="button" data-action="review">Review</button>
       </div>
       <div class="holeinfo">
@@ -336,7 +383,7 @@ function renderHole() {
       <div class="cards">${raw(cards)}</div>
       <div class="row gap8 nav">
         <button class="btn ghost" type="button" data-nav="-1" ${prevHole ? '' : 'disabled'}>‹ Hole ${prevHole || hole}</button>
-        <button class="btn forest" type="button" data-nav="1">${last ? 'Review' : ('Hole ' + nextHole + ' ›')}</button>
+        <button class="btn forest" type="button" data-nav="1">${last ? (sess().eighteen && sess().side === 'front' ? 'Back 9 ›' : 'Review') : ('Hole ' + nextHole + ' ›')}</button>
       </div>
     </div>`;
 }
@@ -357,7 +404,17 @@ function resumeCard() {
   </div>`;
 }
 
+function ensureDefaultSide() {
+  const s = sess();
+  if (s.sideChosen || s.started || s.eighteen || hasAnyScore() || (s.players && s.players.length)) return;
+  const side = defaultCardSide(state.league, todayISO());
+  if (side !== 'front' && side !== 'back') return;
+  s.side = side;
+  s.hole = 0;
+}
+
 function renderSetup() {
+  ensureDefaultSide();
   const favs = readFavs();
   const history = readHistory();
   const players = sess().players.map((p, i) => html`
@@ -382,9 +439,10 @@ function renderSetup() {
         <div class="chips">${players ? raw(players) : raw('<div class="empty">No players added yet</div>')}</div>
       </div>
       <div class="seg mt16">
-        ${raw((sess().side === '18' ? ['front', 'back', '18'] : ['front', 'back']).map(side => `<button type="button" class="${sess().side === side ? 'on' : ''}" data-side="${esc(side)}">${side === '18' ? '18 holes' : esc(sideLabel(side))}</button>`).join(''))}
+        ${raw(['front', 'back', '18'].map(side => `<button type="button" class="${(sess().eighteen ? '18' : sess().side) === side ? 'on' : ''}" data-side="${esc(side)}">${side === '18' ? '18 holes' : esc(sideLabel(side))}</button>`).join(''))}
       </div>
-      <p class="t-small mt8">${sideRange(sess().side)}</p>
+      <p class="t-small mt8">${sess().eighteen ? 'Front 9, then the back 9. Same group.' : sideRange(sess().side)}</p>
+      ${raw(weekSideNote())}
       <p id="setup-err" class="err" hidden>Add at least one player to start.</p>
       <button class="btn forest mt16" type="button" data-action="start-round">Start scoring</button>
       <div class="row gap8 mt12">
@@ -437,14 +495,25 @@ function purposeLabel(type) {
   return 'League';
 }
 
+function weekSideNote() {
+  const week = defaultSideWeek(state.league, todayISO());
+  const side = week && defaultCardSide(state.league, todayISO());
+  if (!week || !side) return '';
+  return html`<p class="t-small">Week ${week} plays the ${sideLabel(side)}. You can still pick a different side.</p>`;
+}
+
 function renderReview() {
   const parts = draftParts();
-  const reason = submitBlockReason(parts);
   const note = skippedNote(parts);
   const savedNines = sess().completedSegments.length;
+  const waitingOnBack = sess().eighteen && sess().side === 'front' && !savedNines;
   const blocks = sess().completedSegments.map(seg => segmentBlock(seg.side, seg.scores, false)).join('')
     + segmentBlock(sess().side, sess().scores, true);
   const wk = cardWeek(state.league, sess().targetDate);
+  const roundLabel = sess().eighteen ? '18 holes' : sideLabel(sess().side);
+  const reason = waitingOnBack
+    ? 'Finish the front 9, then play the back 9. An 18-hole card submits both nines together.'
+    : submitBlockReason(parts);
   return html`
     <div class="page sheet-page">
       <div class="hdr row between">
@@ -452,9 +521,9 @@ function renderReview() {
         <span class="serif t-title">Review</span>
         <button class="text-btn" type="button" data-action="back-hole">Edit</button>
       </div>
-      <p class="t-small mt8">Week ${wk} · ${sideLabel(sess().side)} · ${sess().players.length} player${sess().players.length === 1 ? '' : 's'}</p>
+      <p class="t-small mt8">Week ${wk} · ${roundLabel} · ${sess().players.length} player${sess().players.length === 1 ? '' : 's'}</p>
       <div class="card mt16">${raw(blocks)}</div>
-      ${savedNines ? raw('<p class="t-small mt12">This saved card already has another nine on it. Submit both together, or discard the round and start a new card.</p>') : ''}
+      ${savedNines && !sess().eighteen ? raw('<p class="t-small mt12">This saved card already has another nine on it. Submit both together, or discard the round and start a new card.</p>') : ''}
       <p class="t-small mt12" ${note ? '' : raw('hidden')}>${note}</p>
       <p class="err mt12" ${reason ? '' : raw('hidden')}>${reason}</p>
       <button class="btn forest mt16" type="button" data-action="submit" id="submit-btn" ${reason ? raw('disabled') : ''}>Submit card to the league</button>
@@ -564,14 +633,27 @@ function applyType(type, date) {
     p.targetDate = date || null;
     p.targetWeek = type === 'play_ahead' ? week : null;
   }
+  if (sess().eighteen) {
+    for (const seg of sess().completedSegments) {
+      const purposes = {};
+      for (const p of sess().players) {
+        purposes[p.name] = {
+          purpose: p.purpose,
+          targetDate: p.targetDate || null,
+          targetWeek: p.targetWeek || null
+        };
+      }
+      seg.purposes = purposes;
+    }
+  }
   persist();
   commit({ sheet: null, scoreMode: 'review' });
 }
 
 function draftParts() {
   const session = sess();
-  // New cards never add a second nine. completedSegments is only a round
-  // that was already saved with two nines, so that round can still be sent.
+  // A new front or back card has no completed segment. An 18-hole card, or a
+  // round already saved with two nines, keeps the earlier nine here and sends both.
   const chunks = [
     ...session.completedSegments.map(seg => ({
       side: seg.side,
@@ -687,6 +769,8 @@ async function submitCard(root) {
     sess().hole = 0;
     sess().started = false;
     sess().completedSegments = [];
+    sess().eighteen = false;
+    sess().sideChosen = false;
     sess().cardId = '';
     sess().cardFp = '';
     persist();
