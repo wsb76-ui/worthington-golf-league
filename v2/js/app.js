@@ -9,7 +9,7 @@ import { bindSchedule, bindSignup, renderDay, renderOuting, renderSchedule } fro
 import { bindCardType, bindSaveFav, bindScore, renderCardType, renderSaveFav, renderScore } from './scorecard.js';
 import { bindStandings, renderStandings } from './standings.js';
 import { renderNews } from './news.js';
-import { bindPasscode } from './passcode.js';
+import { bindPlayerCode, playerPanelHtml, readPlayer } from './passcode.js';
 import { bindRoster, renderPlayer, renderRoster } from './roster.js';
 import { renderMy } from './my.js';
 import { bindSettings, enablePush, renderSettings } from './settings.js';
@@ -123,7 +123,7 @@ function bindOverlay(root) {
   if (state.sheet === 'welcome') bindWelcome(root);
   if (state.sheet === 'alerts') bindAlerts(root);
   if (state.sheet === 'live') bindLive(root);
-  if (state.sheet === 'player') bindPasscode(root);
+  if (state.sheet === 'player') bindPlayerCode(root);
 }
 
 subscribe(draw);
@@ -202,39 +202,17 @@ function bindAlerts(root) {
 }
 
 function maybeWelcome() {
-  let done = false;
-  try { done = localStorage.getItem('wgl_welcome_done') === '1'; } catch { /* ignore */ }
-  if (!done && !state.identity && state.status === 'ready') commit({ sheet: 'welcome' });
+  if (!readPlayer() && state.status === 'ready') commit({ sheet: 'welcome' });
 }
 
 export function renderWelcome() {
-  const names = Object.keys((state.league && state.league.players) || {}).sort((a, b) => a.localeCompare(b));
-  const opts = '<option value="">Pick your name</option>' + names.map(n => `<option value="${n.replace(/"/g, '&quot;')}">${n.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</option>`).join('');
   return `<div class="modal-scrim"><div class="modal" role="dialog">
-    <div class="serif t-head">Welcome to WGL</div>
-    <p class="t-small mt8">Pick your name once. It stays on this phone and unlocks your stats.</p>
-    <select id="welcome-name" class="search mt16">${opts}</select>
-    <button class="btn forest mt16" type="button" data-action="welcome-save">That's me</button>
-    <button class="text-btn mt8" type="button" data-action="welcome-skip">Skip for now</button>
+    ${playerPanelHtml({ id: 'player-code-welcome' })}
   </div></div>`;
 }
 
 export function bindWelcome(root) {
-  const save = root.querySelector('[data-action=welcome-save]');
-  const skip = root.querySelector('[data-action=welcome-skip]');
-  if (save) save.addEventListener('click', () => {
-    const name = root.querySelector('#welcome-name').value;
-    if (!name) return;
-    try {
-      localStorage.setItem('wgl_identity', name);
-      localStorage.setItem('wgl_welcome_done', '1');
-    } catch { /* ignore */ }
-    commit({ identity: name, sheet: 'alerts' });
-  });
-  if (skip) skip.addEventListener('click', () => {
-    try { localStorage.setItem('wgl_welcome_done', '1'); } catch { /* ignore */ }
-    commit({ sheet: 'alerts' });
-  });
+  bindPlayerCode(root);
 }
 
 const screenEl = document.getElementById('screen');

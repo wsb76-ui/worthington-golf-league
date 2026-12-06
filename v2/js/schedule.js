@@ -282,7 +282,7 @@ export function bindSignup(root) {
     const name = (nameEl ? nameEl.value : state.identity || '').trim();
     const notes = notesEl ? notesEl.value.trim() : '';
     const status = root.querySelector('#signup-status');
-    if (!name) { if (status) { status.hidden = false; status.textContent = 'Set your name in Settings first.'; } return; }
+    if (!name) { if (status) { status.hidden = false; status.textContent = 'Sign in first.'; } return; }
     const which = signupWhich;
     const o = which === 'mid' ? (state.league.outing || {}) : (state.league.outing2 || {});
     const label = which === 'mid' ? 'Mid-Season' : 'End-of-Season';
@@ -310,7 +310,7 @@ export function bindSignup(root) {
   if (remove) remove.addEventListener('click', async () => {
     const name = state.identity;
     const status = root.querySelector('#signup-status');
-    if (!name) { if (status) { status.hidden = false; status.textContent = 'Set your name first.'; } return; }
+    if (!name) { if (status) { status.hidden = false; status.textContent = 'Sign in first.'; } return; }
     const which = signupWhich;
     const o = which === 'mid' ? (state.league.outing || {}) : (state.league.outing2 || {});
     const label = which === 'mid' ? 'Mid-Season' : 'End-of-Season';

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { state } from '../js/state.js';
 import { renderRoster } from '../js/roster.js';
-import { clearLeaguePasscode, unlockPhones } from '../js/passcode.js';
+import { loginWithCode, signOut } from '../js/passcode.js';
 
 function installStorage() {
   const mem = new Map();
@@ -15,11 +15,12 @@ function installStorage() {
 
 test('a roster row shows a cached phone and ignores the public file', async () => {
   installStorage();
-  clearLeaguePasscode();
+  signOut();
   state.league = {
     players: {
-      'Wes Barton': { team: 7, hcp: 12, phone: '555-0199' },
-      'Jim Frye': { team: 2, hcp: 1, phone: '555-0198' }
+      'Pat Sample': { team: 7, hcp: 12, phone: '555-0199' },
+      'Jo Example': { team: 2, hcp: 1, phone: '555-0198' },
+      'Casey None': { team: 3, hcp: 8 }
     },
     banked: {},
     duesPaid: {},
@@ -27,17 +28,20 @@ test('a roster row shows a cached phone and ignores the public file', async () =
   };
   state.weeks = {};
   const locked = renderRoster();
-  assert.match(locked, /Enter the league passcode to see phone numbers/);
+  assert.match(locked, /last 4 digits/);
+  assert.match(locked, /Casey None/);
   assert.doesNotMatch(locked, /555-0199/);
   assert.doesNotMatch(locked, /555-0100/);
   assert.match(locked, />Info</);
+  assert.doesNotMatch(locked, /Pick your name/);
 
-  await unlockPhones('league-secret', async () => ({ ok: true, phones: { 'Wes Barton': '555-0100' } }));
+  await loginWithCode('0100', async () => ({ ok: true, player: 'Pat Sample', team: 7, phones: { 'Pat Sample': '555-0100' } }));
   const html = renderRoster();
-  assert.match(html, /data-player="Wes Barton"/);
+  assert.match(html, /data-player="Pat Sample"/);
   assert.match(html, /HCP 12 · 555-0100/);
   assert.match(html, /HCP 1</);
   assert.doesNotMatch(html, /555-0199/);
   assert.doesNotMatch(html, /555-0198/);
   assert.match(html, />Info</);
+  signOut();
 });

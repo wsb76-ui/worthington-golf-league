@@ -1,8 +1,8 @@
 import { COMMISSIONER, NOTIFY_SCOPE } from './config.js';
 import { html } from './format.js';
-import { bindPasscode, passcodeFormHtml, readPasscode } from './passcode.js';
+import { bindPlayerCode, playerPanelHtml } from './passcode.js';
 import { backBar } from './ui.js';
-import { commit, setIdentity, state } from './state.js';
+import { commit, state } from './state.js';
 
 const PREF_KEY = { mode: 'wgl-mode', color: 'wgl-color', font: 'wgl-font', size: 'wgl-size' };
 
@@ -40,16 +40,11 @@ export function renderSettings() {
   const seg = (key, options) => `<div class="seg mt8">${options.map(([id, label]) =>
     `<button type="button" data-pref="${key}" data-value="${id}" class="${pref[key] === id ? 'on' : ''}">${label}</button>`
   ).join('')}</div>`;
-  const names = Object.keys((state.league && state.league.players) || {}).sort((a, b) => a.localeCompare(b));
-  const opts = ['<option value="">Not set</option>'].concat(names.map(n =>
-    `<option value="${escapeAttr(n)}"${n === state.identity ? ' selected' : ''}>${escapeAttr(n)}</option>`
-  )).join('');
   return html`
     ${backBar('Settings')}
     <div class="page">
       <div class="t-label">This is me</div>
-      <select id="me-select" class="search mt8">${rawOpts(opts)}</select>
-      <p class="t-small mt8">Same name the live app stores on this phone.</p>
+      ${rawOpts(playerPanelHtml({ id: 'player-code-settings' }))}
       <div class="t-label mt20">Mode</div>
       ${rawOpts(seg('mode', [['light', 'Light'], ['dark', 'Dark'], ['auto', 'Auto']]))}
       <div class="t-label mt20">Color</div>
@@ -58,9 +53,6 @@ export function renderSettings() {
       ${rawOpts(seg('font', [['classic', 'Classic'], ['rounded', 'Rounded'], ['serif', 'Serif']]))}
       <div class="t-label mt20">Text size</div>
       ${rawOpts(seg('size', [['md', 'Normal'], ['lg', 'Large'], ['xl', 'Larger']]))}
-      <div class="t-label mt20">League passcode</div>
-      <p class="t-small mt8">${readPasscode() ? 'Saved on this phone. Scorecards send it with the card. Clear it to enter a different one.' : 'One code for the league. Saving it here unlocks phone numbers and lets a scorecard through.'}</p>
-      ${rawOpts(passcodeFormHtml({ id: 'league-pass-settings', submitLabel: readPasscode() ? 'Replace passcode' : 'Save passcode', allowClear: true }))}
       <div class="t-label mt20">Notifications</div>
       <button class="btn ghost mt8" type="button" data-action="push">Enable notifications</button>
       <p class="t-small mt8" id="push-note">League alerts stay inside this v2 install. They do not replace the main app.</p>
@@ -69,20 +61,15 @@ export function renderSettings() {
 }
 
 function rawOpts(html) { return { __raw: html }; }
-function escapeAttr(s) {
-  return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
 
 export function bindSettings(root) {
   root.querySelectorAll('[data-pref]').forEach(b => b.addEventListener('click', () => {
     set(b.dataset.pref, b.dataset.value);
     commit();
   }));
-  const sel = root.querySelector('#me-select');
-  if (sel) sel.addEventListener('change', () => setIdentity(sel.value));
   const push = root.querySelector('[data-action=push]');
   if (push) push.addEventListener('click', () => enablePush(root));
-  bindPasscode(root);
+  bindPlayerCode(root);
 }
 
 export async function enablePush(root) {
