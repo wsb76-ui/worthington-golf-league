@@ -159,7 +159,7 @@ function scheduleShadowRetry() {
   if (shadowRetryTimer.unref) shadowRetryTimer.unref();
 }
 
-// The original engine ignores fields it does not read, so the passcode and
+// The original engine ignores fields it does not read, so playerCode and
 // source travel with the official post and do not change how it scores.
 export function tagCard(payload, source) {
   return { ...(payload || {}), source };

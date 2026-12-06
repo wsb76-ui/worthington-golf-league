@@ -125,7 +125,7 @@ function playerList() {
       </div>
       ${spark(me.series)}
     </div>` : `<button class="card pad hcp-card mt16 id-prompt" type="button" data-action="identity">
-      <div><div class="t-label">Your handicap</div><div class="who mt4">Set your name</div></div>
+      <div><div class="t-label">Your handicap</div><div class="who mt4">Sign in</div></div>
     </button>`;
   const body = rows.map(r => `<div class="trow ${r.name === state.identity ? 'me' : ''}">
       <div class="rk num">${r.rank}</div>

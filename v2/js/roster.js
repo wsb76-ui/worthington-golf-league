@@ -1,5 +1,5 @@
 import { html, raw } from './format.js';
-import { bindPasscode, phoneFor, phoneGateHtml, passcodeFormHtml, hasPhoneBook } from './passcode.js';
+import { bindPlayerCode, hasPhoneBook, phoneFor, phoneGateHtml, playerPanelHtml } from './passcode.js';
 import { backBar } from './ui.js';
 import { commit, state } from './state.js';
 
@@ -103,7 +103,7 @@ export function renderPlayer() {
   const tel = phone ? phone.replace(/\D/g, '') : '';
   const phoneBlock = hasPhoneBook()
     ? `<p class="mt12">${phone ? escapeAttr(phone) : 'No phone on file'}</p>${tel ? `<a class="btn forest mt12" href="tel:${tel}">Call</a>` : ''}`
-    : `<p class="mt12">Enter the league passcode to see phone numbers.</p>${passcodeFormHtml({ id: 'league-pass-player', submitLabel: 'Unlock phones' })}`;
+    : `<p class="mt12">Enter the last 4 digits of your phone number to see phone numbers.</p>${playerPanelHtml({ id: 'league-pass-player' })}`;
   return `<div class="modal-scrim" data-close-sheet>
     <div class="modal" role="dialog">
       <div class="serif t-head">${escapeAttr(p.name)}</div>
@@ -148,5 +148,5 @@ export function bindRoster(root) {
     if (!picked) return;
     commit({ sheet: 'player' });
   }));
-  bindPasscode(root);
+  bindPlayerCode(root);
 }

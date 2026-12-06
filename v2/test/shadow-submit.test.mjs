@@ -15,7 +15,8 @@ function installStorage() {
 const card = {
   week: 2,
   cardId: 'wgl-same',
-  passcode: 'league-secret',
+  playerCode: '0100',
+  submitter: 'Pat Sample',
   segments: [{ side: 'front', entries: [] }]
 };
 
@@ -39,12 +40,12 @@ test('both posts share the card id and the official reply is the one that counts
   assert.equal(shadowFinished, false);
   assert.equal(officialCard.cardId, 'wgl-same');
   assert.equal(officialCard.source, 'v2-app');
-  assert.equal(officialCard.passcode, 'league-secret');
+  assert.equal(officialCard.playerCode, '0100');
   await new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(shadowFinished, true);
   assert.equal(shadowCard.cardId, officialCard.cardId);
   assert.equal(shadowCard.source, 'v2-app');
-  assert.equal(shadowCard.passcode, 'league-secret');
+  assert.equal(shadowCard.playerCode, '0100');
 });
 
 test('a shadow failure or timeout queues the card and the official success still returns', async () => {
@@ -60,7 +61,7 @@ test('a shadow failure or timeout queues the card and the official success still
   assert.equal(failed.queued, true);
   assert.equal(readShadowQueue()[0].cardId, 'wgl-same');
   assert.equal(readShadowQueue()[0].source, 'v2-app');
-  assert.equal(readShadowQueue()[0].passcode, 'league-secret');
+  assert.equal(readShadowQueue()[0].playerCode, '0100');
 
   globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
     assert.equal(url, SHADOW_SCRIPT_URL);

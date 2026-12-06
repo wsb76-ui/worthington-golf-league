@@ -12,8 +12,8 @@ export function renderMy() {
       <div class="page">
         <div class="card pad mt8">
           <div class="serif t-title">Make it yours</div>
-          <p class="t-small mt8">Pick your name and this becomes your season: scores, trend, winnings, and banked cards. Stored only on this phone.</p>
-          <button class="btn forest mt16" type="button" data-go="settings">Choose my name</button>
+          <p class="t-small mt8">Sign in with the last 4 digits of your phone number. Your season stays on this phone: scores, trend, winnings, and banked cards.</p>
+          <button class="btn forest mt16" type="button" data-go="settings">Sign in</button>
         </div>
       </div>`;
   }

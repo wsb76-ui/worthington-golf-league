@@ -2,18 +2,18 @@
 
 The league keeps playing on the original app. That app's Apps Script is the official result. A few people (Wes, Ellie, and the rest of the beta group) use v2. v2 also posts each card to a second script, a copy, so the two can be compared. The copy is the shadow. It never decides whether a player's card was accepted.
 
-Nothing in this file is deployed from the repo. Wes creates the copy, pastes the snippets, and fills in the URLs. Do not commit the engine, a real web app URL, a passcode, a PIN, or a phone number.
+Nothing in this file is deployed from the repo. Wes creates the copy, pastes the snippets, and fills in the URLs. Do not commit the engine, a real web app URL, a player code, a PIN, or a phone number.
 
 ## 1. Make the v2 script
 
 1. Open the league Google Sheet that the official engine is bound to.
 2. File → Make a copy. The bound script copies with the sheet. Name the copy so it is obvious it is the shadow, for example "WGL shadow".
 3. In the copy: Extensions → Apps Script. Deploy → New deployment → Web app. Execute as the owner, access "Anyone". Copy the web app URL that ends in `/exec`.
-4. On that copy only, run the auth setup in `v2/docs/apps-script-auth.md`. Set `REQUIRE_SCORE_PASSCODE` to `true` on the shadow. Leave the original script without that gate.
-5. Generate one random string and store it as Script Property `SHADOW_FORWARD_SECRET` on **both** scripts (original and shadow). The forwarder sends it. The shadow rejects an `orig-app` post without it. It is not a passcode and it does not go in the app.
+4. On that copy only, run the auth setup in `v2/docs/apps-script-auth.md`. Set `REQUIRE_PLAYER_CODE` to `true` on the shadow. Leave the original script without that gate. A player's code is the last 4 digits of the Phone cell on the `Roster` tab. A player with no phone cannot sign in. Someone else in the group still adds them to the card and enters their scores.
+5. Generate one random string and store it as Script Property `SHADOW_FORWARD_SECRET` on **both** scripts (original and shadow). The forwarder sends it. The shadow rejects an `orig-app` post without it. It is not a player code and it does not go in the app.
 6. In `v2/js/config.js`, replace `SHADOW_SCRIPT_URL` with the shadow `/exec` URL. Until that replacement, the placeholder `https://example.invalid/wgl-v2-shadow` is not a real server. Setting the constant to `''` turns the shadow post off.
 
-v2 posts the same `cardId` to both URLs, with `source: "v2-app"` and the league passcode. The original engine ignores fields it does not read, so `passcode` and `source` on the official post do not change official scoring. Do not add the passcode rejection to the original script. If that rejection is ever turned on there, a v2 card whose passcode fails the check would be refused officially.
+v2 posts the same `cardId` to both URLs, with `source: "v2-app"` and `playerCode` (the signed-in player's last 4). The original engine ignores fields it does not read, so `playerCode` and `source` on the official post do not change official scoring. Do not turn on `REQUIRE_PLAYER_CODE` on the original script. The shadow copy checks the code the same way as `login`.
 
 ## 2. What the v2 app does
 
@@ -21,11 +21,19 @@ The player's success, the 30 second timeout, the `ok: true` check, the saved `ca
 
 Outing signups still go only to the original script.
 
+The official workbook records a nine on the `Incoming Cards` tab. Columns, in order:
+
+`Received`, `Week`, `Player`, `Team`, `HCP Used`, `Side`, `Gross`, `Net`, `Card Type`, `Group`, `Holes`, `Status`
+
+`Holes` is a JSON string keyed by hole number, such as `{"1":4,"2":5}` on the front and `{"10":4,"11":5,"18":6}` on the back. `Side` is `front` or `back`. `Card Type` is the purpose on the post, such as `bank_card`. `Status` is the engine's word for that row, such as `Banked`. `Week` is blank for a bank card. There is no `cardId` column yet. Add one trailing header, `cardId`, after `Status`. Compare uses it when the cell is filled, and otherwise pairs rows on Player + Week + Side + Received.
+
+Other tabs on the same workbook: `Score History` (Week, Player, Team, HCP Used, Gross, Net, Counted, Group), `Week Results` (Week, Team, Team Score, Penalty, Cards In, Counted Players), `Weekly Winners` (Week, Type, Player, Hole, Score, Notes), `Roster` (Player, Team, HCP, Phone), `Season Calendar` (Week, Date), `League Settings` (Setting, Value), and `Outing Signups`. Phones stay on `Roster`. This compare does not read them.
+
 ## 3. Forward original-app cards
 
-Paste this into the **original** script. `doPost` already records the card. After that save succeeds, call `queueShadowCopy_(data)` and return the official JSON as today. The call appends one row on the official sheet. It does not call the network, so a dead shadow cannot stall or fail the golfer's submit.
+Paste this into the **original** script. `doPost` already records the card on `Incoming Cards`. After that save succeeds, call `queueShadowCopy_(data)` and return the official JSON as today. The call appends one queue row. It does not call the network, so a dead shadow cannot stall or fail the golfer's submit.
 
-Apps Script's `UrlFetchApp` has no caller-set timeout. A fetch inside `doPost` would hold the original response until the shadow answered or the platform gave up. The trigger below does the fetch instead.
+The flush posts that JSON to the shadow web app. The shadow then appends `Incoming Cards` in the columns above (snippet in the next section). Apps Script's `UrlFetchApp` has no caller-set timeout. A fetch inside `doPost` would hold the original response until the shadow answered or the platform gave up. The trigger does the fetch instead.
 
 ```javascript
 function queueShadowCopy_(data) {
@@ -97,193 +105,258 @@ Cards that arrived from v2 already have `source: "v2-app"`. Those are not queued
 Paste into the **shadow** script, at the top of `handleScorecard`. The same `cardId` is kept once. A retry from the phone, or a second flush of the outbox, does not add another nine.
 
 ```javascript
-function scorePasscodeBlock_(data) {
+function playerCodeBlock_(data) {
   var props = PropertiesService.getScriptProperties();
   if (data && data.source === 'orig-app') {
     var secret = props.getProperty('SHADOW_FORWARD_SECRET') || '';
     if (!secret || data.forwardSecret !== secret) return { ok: false, error: 'Rejected.' };
     return null;
   }
-  if (!passcodeMatches_(data && data.passcode)) return { ok: false, error: 'That passcode didn\'t match.' };
+  if (!findPlayerByCode_(data && data.playerCode)) return { ok: false, error: 'That code didn\'t match.' };
   return null;
 }
 
 function alreadyHaveCard_(cardId) {
   if (!cardId) return false;
-  var sheet = SpreadsheetApp.getActive().getSheetByName('CardIds');
-  if (!sheet) return false;
-  var ids = sheet.getRange('A:A').getValues();
+  var sheet = SpreadsheetApp.getActive().getSheetByName('Incoming Cards');
+  if (!sheet || sheet.getLastRow() < 2) return false;
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var idCol = -1;
+  for (var c = 0; c < headers.length; c++) {
+    if (String(headers[c] || '').trim().toLowerCase() === 'cardid') idCol = c;
+  }
+  if (idCol < 0) return false;
+  var ids = sheet.getRange(2, idCol + 1, sheet.getLastRow() - 1, 1).getValues();
   for (var i = 0; i < ids.length; i++) {
     if (String(ids[i][0]) === String(cardId)) return true;
   }
   return false;
 }
-
-function rememberCard_(cardId) {
-  if (!cardId) return;
-  var sheet = SpreadsheetApp.getActive().getSheetByName('CardIds');
-  if (!sheet) {
-    sheet = SpreadsheetApp.getActive().insertSheet('CardIds');
-    sheet.appendRow(['cardId', 'when']);
-  }
-  sheet.appendRow([String(cardId), new Date()]);
-}
 ```
 
 ```javascript
 function handleScorecard(data) {
-  var blocked = scorePasscodeBlock_(data);
+  var blocked = playerCodeBlock_(data);
   if (blocked) return blocked;
   if (alreadyHaveCard_(data && data.cardId)) return { ok: true, rows: 0, dupes: 1 };
-  // ...the existing save...
-  rememberCard_(data && data.cardId);
+  // ...the existing save, which appends Incoming Cards...
+  // Set the trailing cardId cell on those new rows when the header exists.
   return { ok: true, rows: rows, dupes: dupes };
 }
 ```
 
-Delete `forwardSecret` from the row you write, so the secret is not sitting in the score sheet. `passcodeMatches_` is the helper from `apps-script-auth.md`.
+Do not write `forwardSecret` onto `Incoming Cards`. `findPlayerByCode_` is the helper from `apps-script-auth.md`.
+
+The copied engine already appends `Incoming Cards`. Keep that write. Add a trailing `cardId` header if it is not there, and set it on each row you just saved. Use the function below only when a path does not already append that tab. One row per player-nine. `Holes` is the JSON object of hole number to score. `Week` stays blank for a bank card. `Status` stays whatever the engine already uses (`Banked` for a bank card).
+
+```javascript
+var INCOMING_HEADERS = ['Received','Week','Player','Team','HCP Used','Side','Gross','Net','Card Type','Group','Holes','Status','cardId'];
+
+function appendIncomingCards_(data) {
+  var sheet = SpreadsheetApp.getActive().getSheetByName('Incoming Cards');
+  if (!sheet) throw new Error('Incoming Cards tab is missing.');
+  var headers = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0].map(function (h) {
+    return String(h || '').trim();
+  });
+  if (headers.indexOf('cardId') < 0) {
+    sheet.getRange(1, headers.length + 1).setValue('cardId');
+    headers.push('cardId');
+  }
+  var segments = (data && data.segments) || [];
+  segments.forEach(function (seg) {
+    (seg.entries || []).forEach(function (entry) {
+      var purpose = entry.purpose || data.cardType || '';
+      var values = {
+        'Received': new Date(),
+        'Week': data.week || '',
+        'Player': entry.name || '',
+        'Team': entry.team || '',
+        'HCP Used': entry.hcp == null ? '' : entry.hcp,
+        'Side': seg.side || entry.side || '',
+        'Gross': entry.gross == null ? '' : entry.gross,
+        'Net': entry.net == null ? '' : entry.net,
+        'Card Type': purpose,
+        'Group': entry.group || data.group || '',
+        'Holes': JSON.stringify(entry.scores || {}),
+        'Status': entry.status || data.status || (purpose === 'bank_card' ? 'Banked' : ''),
+        'cardId': data.cardId || ''
+      };
+      sheet.appendRow(headers.map(function (header) {
+        return Object.prototype.hasOwnProperty.call(values, header) ? values[header] : '';
+      }));
+    });
+  });
+}
+```
 
 ## 5. Compare tab
 
-Paste into the **shadow** script. It writes a sheet named `Compare`.
+Paste into the **shadow** script. It writes a sheet named `Compare`. Share the official spreadsheet with the shadow script's account and set Script Property `OFFICIAL_SHEET_ID` to that file's id. Do not put the id in the repo. The shadow file is the active spreadsheet. Both are full copies, so the diff is tab against tab:
 
-- Cards: missing or extra by player, week, and nine (front or back), and any hole that differs. This needs the official spreadsheet. Share that sheet with the shadow script's account and set Script Property `OFFICIAL_SHEET_ID` to its id. The score sheet on both files is the one whose first row has `Player`, `Week`, `Side`, and `H1`. If the copied engine named those columns differently, change `SCORE_HEADERS` to match the first row.
-- Weekly team points: four lowest nets, plus 50 for each missing card of the four, the same rule as the app. Taken from published `wgl-data.json` weeks versus the same shape if the shadow has published a file, otherwise from the nets on the shadow score sheet.
-- Handicaps: `players[name].hcp` in the official `wgl-data.json` versus the same field on the shadow's roster sheet (`Player`, `Hcp`) or, if that sheet is missing, versus the latest handicap on the shadow score sheet.
+- `Incoming Cards`: missing or extra nines, then `Gross`, `Net`, `HCP Used`, and each hole in the `Holes` JSON. A filled `cardId` pairs with Player and Side. Otherwise the pair is Player + Week + Side + Received. Week may be blank.
+- `Score History`: Week, Player, Team, HCP Used, Gross, Net, Counted, Group.
+- `Week Results`: Team Score, Penalty, Cards In, Counted Players.
+- `Weekly Winners`: Type, Player, Hole, Score, Notes.
 
-`wgl-data.json` has gross and net for a week, not hole by hole. Hole differences appear only when `OFFICIAL_SHEET_ID` is set.
+`Roster` is the phone list and is not compared. `Season Calendar`, `League Settings`, and `Outing Signups` are not part of this diff. The published `wgl-data.json` is not read. It has no hole JSON, no Counted flag, and no Week Results row.
 
 ```javascript
-var SCORE_HEADERS = { player: 'Player', week: 'Week', side: 'Side', team: 'Team', hcp: 'Hcp', gross: 'Gross', net: 'Net' };
-var OFFICIAL_JSON = 'https://raw.githubusercontent.com/wsb76-ui/worthington-golf-league/main/wgl-data.json';
+var COMPARE_TABS = ['Incoming Cards', 'Score History', 'Week Results', 'Weekly Winners'];
 
-function headerMap_(sheet) {
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function (h) {
-    return String(h || '').trim().toLowerCase();
+function colIndex_(headers, name) {
+  var want = String(name || '').trim().toLowerCase();
+  for (var i = 0; i < headers.length; i++) {
+    if (String(headers[i] || '').trim().toLowerCase() === want) return i;
+  }
+  return -1;
+}
+
+function sheetHeaders_(sheet) {
+  if (!sheet || sheet.getLastRow() < 1 || sheet.getLastColumn() < 1) return [];
+  return sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+}
+
+function cell_(headers, row, name) {
+  var i = colIndex_(headers, name);
+  return i < 0 ? '' : row[i];
+}
+
+function asText_(value) {
+  if (value instanceof Date) return String(value.getTime());
+  if (value == null) return '';
+  return String(value).trim();
+}
+
+function holeMap_(cell) {
+  if (cell && typeof cell === 'object' && !(cell instanceof Date)) return cell;
+  try {
+    var parsed = JSON.parse(String(cell || '{}'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function incomingKey_(headers, row) {
+  var cardId = asText_(cell_(headers, row, 'cardId'));
+  var player = asText_(cell_(headers, row, 'Player'));
+  var side = asText_(cell_(headers, row, 'Side')).toLowerCase();
+  if (cardId) return 'id|' + cardId + '|' + player + '|' + side;
+  return 'row|' + player + '|' + asText_(cell_(headers, row, 'Week')) + '|' + side + '|' + asText_(cell_(headers, row, 'Received'));
+}
+
+function historyKey_(headers, row) {
+  return asText_(cell_(headers, row, 'Week')) + '|' + asText_(cell_(headers, row, 'Player')) + '|' + asText_(cell_(headers, row, 'Group'));
+}
+
+function resultsKey_(headers, row) {
+  return asText_(cell_(headers, row, 'Week')) + '|' + asText_(cell_(headers, row, 'Team'));
+}
+
+function winnersKey_(headers, row) {
+  return asText_(cell_(headers, row, 'Week')) + '|' + asText_(cell_(headers, row, 'Type')) + '|' + asText_(cell_(headers, row, 'Player')) + '|' + asText_(cell_(headers, row, 'Hole'));
+}
+
+function indexRows_(sheet, keyFn) {
+  var map = {};
+  if (!sheet || sheet.getLastRow() < 2) return { headers: sheetHeaders_(sheet), map: map };
+  var headers = sheetHeaders_(sheet);
+  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).getValues();
+  values.forEach(function (row) {
+    var key = keyFn(headers, row);
+    if (key.replace(/\|/g, '')) map[key] = row;
   });
-  function col(name) {
-    var i = headers.indexOf(String(name).toLowerCase());
-    return i;
-  }
-  return col;
+  return { headers: headers, map: map };
 }
 
-function readCards_(sheet) {
-  var col = headerMap_(sheet);
-  var player = col(SCORE_HEADERS.player);
-  var week = col(SCORE_HEADERS.week);
-  var side = col(SCORE_HEADERS.side);
-  if (player < 0 || week < 0 || side < 0) return [];
-  var holes = [];
-  for (var h = 1; h <= 9; h++) holes.push(col('H' + h));
-  var values = sheet.getDataRange().getValues();
-  var cards = [];
-  for (var r = 1; r < values.length; r++) {
-    var row = values[r];
-    var name = String(row[player] || '').trim();
-    if (!name) continue;
-    var scores = holes.map(function (c) { return c < 0 ? null : row[c]; });
-    cards.push({
-      player: name,
-      week: Number(row[week]),
-      side: String(row[side] || '').trim().toLowerCase(),
-      team: col(SCORE_HEADERS.team) < 0 ? '' : row[col(SCORE_HEADERS.team)],
-      hcp: col(SCORE_HEADERS.hcp) < 0 ? '' : row[col(SCORE_HEADERS.hcp)],
-      gross: col(SCORE_HEADERS.gross) < 0 ? '' : row[col(SCORE_HEADERS.gross)],
-      net: col(SCORE_HEADERS.net) < 0 ? '' : row[col(SCORE_HEADERS.net)],
-      holes: scores
+function pushDiff_(lines, when, kind, week, who, side, detail) {
+  lines.push([when, kind, week, who, side, detail]);
+}
+
+function diffIncoming_(lines, when, officialSheet, shadowSheet) {
+  var official = indexRows_(officialSheet, incomingKey_);
+  var shadow = indexRows_(shadowSheet, incomingKey_);
+  function emit(kind, headers, row, detail) {
+    pushDiff_(lines, when, kind, asText_(cell_(headers, row, 'Week')), asText_(cell_(headers, row, 'Player')), asText_(cell_(headers, row, 'Side')), detail);
+  }
+  Object.keys(official.map).forEach(function (key) {
+    if (!shadow.map[key]) emit('Missing on shadow', official.headers, official.map[key], 'Incoming Cards');
+  });
+  Object.keys(shadow.map).forEach(function (key) {
+    if (!official.map[key]) {
+      emit('Extra on shadow', shadow.headers, shadow.map[key], 'Incoming Cards');
+      return;
+    }
+    var a = official.map[key];
+    var b = shadow.map[key];
+    ['Gross', 'Net', 'HCP Used'].forEach(function (field) {
+      var left = asText_(cell_(official.headers, a, field));
+      var right = asText_(cell_(shadow.headers, b, field));
+      if (left !== right) emit(field, official.headers, a, 'official ' + left + ' shadow ' + right);
     });
+    var leftHoles = holeMap_(cell_(official.headers, a, 'Holes'));
+    var rightHoles = holeMap_(cell_(shadow.headers, b, 'Holes'));
+    var seen = {};
+    Object.keys(leftHoles).concat(Object.keys(rightHoles)).forEach(function (hole) { seen[hole] = true; });
+    Object.keys(seen).sort(function (x, y) { return Number(x) - Number(y); }).forEach(function (hole) {
+      var left = asText_(leftHoles[hole]);
+      var right = asText_(rightHoles[hole]);
+      if (left !== right) emit('Hole', official.headers, a, 'H' + hole + ' official ' + left + ' shadow ' + right);
+    });
+  });
+}
+
+function diffKeyed_(lines, when, tab, officialSheet, shadowSheet, keyFn, fields) {
+  var official = indexRows_(officialSheet, keyFn);
+  var shadow = indexRows_(shadowSheet, keyFn);
+  function who(headers, row) {
+    return asText_(cell_(headers, row, 'Player')) || asText_(cell_(headers, row, 'Team')) || asText_(cell_(headers, row, 'Type'));
   }
-  return cards;
-}
-
-function cardKey_(card) {
-  return card.week + '|' + card.player + '|' + card.side;
-}
-
-function teamPoints_(players) {
-  var nets = players.map(function (p) { return Number(p.net); }).filter(function (n) { return !isNaN(n); }).sort(function (a, b) { return a - b; });
-  var counting = nets.slice(0, 4);
-  var missing = Math.max(0, 4 - nets.length);
-  var score = counting.reduce(function (s, n) { return s + n; }, 0) + 50 * missing;
-  return score;
+  Object.keys(official.map).forEach(function (key) {
+    if (!shadow.map[key]) pushDiff_(lines, when, 'Missing on shadow', asText_(cell_(official.headers, official.map[key], 'Week')), who(official.headers, official.map[key]), tab, key);
+  });
+  Object.keys(shadow.map).forEach(function (key) {
+    if (!official.map[key]) {
+      pushDiff_(lines, when, 'Extra on shadow', asText_(cell_(shadow.headers, shadow.map[key], 'Week')), who(shadow.headers, shadow.map[key]), tab, key);
+      return;
+    }
+    fields.forEach(function (field) {
+      var left = asText_(cell_(official.headers, official.map[key], field));
+      var right = asText_(cell_(shadow.headers, shadow.map[key], field));
+      if (left !== right) {
+        pushDiff_(lines, when, field, asText_(cell_(official.headers, official.map[key], 'Week')), who(official.headers, official.map[key]), tab, 'official ' + left + ' shadow ' + right);
+      }
+    });
+  });
 }
 
 function compareShadow() {
   var props = PropertiesService.getScriptProperties();
-  var officialRes = UrlFetchApp.fetch(OFFICIAL_JSON + '?t=' + Date.now(), { muteHttpExceptions: true });
-  var official = JSON.parse(officialRes.getContentText());
-  var shadowSheet = SpreadsheetApp.getActive().getSheetByName('Scores');
-  var shadowCards = shadowSheet ? readCards_(shadowSheet) : [];
-  var officialCards = [];
   var officialId = props.getProperty('OFFICIAL_SHEET_ID');
-  if (officialId) {
-    var remote = SpreadsheetApp.openById(officialId).getSheetByName('Scores');
-    if (remote) officialCards = readCards_(remote);
-  }
   var lines = [['When', 'Kind', 'Week', 'Who', 'Side', 'Detail']];
   var when = new Date();
-  var shadowByKey = {};
-  shadowCards.forEach(function (card) { shadowByKey[cardKey_(card)] = card; });
-  var officialByKey = {};
-  officialCards.forEach(function (card) { officialByKey[cardKey_(card)] = card; });
-  Object.keys(officialByKey).forEach(function (key) {
-    if (!shadowByKey[key]) {
-      var card = officialByKey[key];
-      lines.push([when, 'Missing on shadow', card.week, card.player, card.side, 'Official has this nine']);
-    }
-  });
-  Object.keys(shadowByKey).forEach(function (key) {
-    if (!officialCards.length) return;
-    if (!officialByKey[key]) {
-      var extra = shadowByKey[key];
-      lines.push([when, 'Extra on shadow', extra.week, extra.player, extra.side, 'Official has no matching nine']);
-      return;
-    }
-    var a = officialByKey[key];
-    var b = shadowByKey[key];
-    for (var h = 0; h < 9; h++) {
-      if (String(a.holes[h] == null ? '' : a.holes[h]) !== String(b.holes[h] == null ? '' : b.holes[h])) {
-        lines.push([when, 'Hole', a.week, a.player, a.side, 'H' + (a.side === 'back' ? h + 10 : h + 1) + ' official ' + a.holes[h] + ' shadow ' + b.holes[h]]);
-      }
-    }
-  });
-  var weeks = official.weeks || {};
-  Object.keys(weeks).forEach(function (wk) {
-    var byTeam = {};
-    (weeks[wk].players || []).forEach(function (p) {
-      (byTeam[p.team] = byTeam[p.team] || []).push(p);
-    });
-    Object.keys(byTeam).forEach(function (team) {
-      var officialPts = teamPoints_(byTeam[team]);
-      var shadowPlayers = shadowCards.filter(function (c) { return String(c.week) === String(wk) && String(c.team) === String(team); });
-      if (!shadowPlayers.length) return;
-      var shadowPts = teamPoints_(shadowPlayers);
-      if (officialPts !== shadowPts) {
-        lines.push([when, 'Team points', wk, 'Team ' + team, '', 'official ' + officialPts + ' shadow ' + shadowPts]);
-      }
-    });
-  });
-  var roster = official.players || {};
-  Object.keys(roster).forEach(function (name) {
-    var published = roster[name] && roster[name].hcp;
-    var found = shadowCards.filter(function (c) { return c.player === name && c.hcp !== '' && c.hcp != null; });
-    if (!found.length || published == null || published === '') return;
-    var shadowHcp = found[found.length - 1].hcp;
-    if (String(published) !== String(shadowHcp)) {
-      lines.push([when, 'Handicap', '', name, '', 'official ' + published + ' shadow ' + shadowHcp]);
-    }
-  });
+  if (!officialId) {
+    pushDiff_(lines, when, 'Setup', '', '', '', 'Set Script Property OFFICIAL_SHEET_ID to the official spreadsheet id.');
+  } else {
+    var officialSs = SpreadsheetApp.openById(officialId);
+    var shadowSs = SpreadsheetApp.getActive();
+    diffIncoming_(lines, when, officialSs.getSheetByName('Incoming Cards'), shadowSs.getSheetByName('Incoming Cards'));
+    diffKeyed_(lines, when, 'Score History', officialSs.getSheetByName('Score History'), shadowSs.getSheetByName('Score History'), historyKey_, ['Team', 'HCP Used', 'Gross', 'Net', 'Counted', 'Group']);
+    diffKeyed_(lines, when, 'Week Results', officialSs.getSheetByName('Week Results'), shadowSs.getSheetByName('Week Results'), resultsKey_, ['Team Score', 'Penalty', 'Cards In', 'Counted Players']);
+    diffKeyed_(lines, when, 'Weekly Winners', officialSs.getSheetByName('Weekly Winners'), shadowSs.getSheetByName('Weekly Winners'), winnersKey_, ['Type', 'Player', 'Hole', 'Score', 'Notes']);
+  }
   var out = SpreadsheetApp.getActive().getSheetByName('Compare');
   if (!out) out = SpreadsheetApp.getActive().insertSheet('Compare');
   out.clear();
+  if (lines.length === 1) lines.push([when, 'None', '', '', '', 'No differences']);
   out.getRange(1, 1, lines.length, lines[0].length).setValues(lines);
   var email = props.getProperty('COMPARE_EMAIL');
-  if (email && lines.length > 1) {
+  var diffs = lines.length - 1;
+  if (email && lines[1][1] !== 'None') {
     var body = lines.slice(1).map(function (line) { return line.slice(1).join(' · '); }).join('\n');
-    MailApp.sendEmail(email, 'WGL shadow differences (' + (lines.length - 1) + ')', body);
+    MailApp.sendEmail(email, 'WGL shadow differences (' + diffs + ')', body);
   }
-  return lines.length - 1;
+  return lines[1][1] === 'None' ? 0 : diffs;
 }
 
 function installCompareTrigger() {
@@ -297,7 +370,7 @@ function installCompareTrigger() {
 
 Run `installCompareTrigger` once if Wes wants the Tuesday email. `COMPARE_EMAIL` is the address that receives it. The Compare sheet is the list either way. Run `compareShadow` from the editor anytime.
 
-The score sheet must be named `Scores` on both files, or change that name in `compareShadow`. Team points from the shadow use one row per player-week on that sheet. If a player has two nines, both nets are in the list; the official published week has one net per player. Treat a team-point row as a lead when those shapes differ, and use the hole rows for the real card diff.
+Until `cardId` is filled on both workbooks, two saves of the same nine at different times will not pair, because Received differs. They show as one missing row and one extra row. Filling the trailing `cardId` column is what makes a replay of the same card match.
 
 ## 6. Rollout
 
@@ -316,4 +389,4 @@ When v2 replaces the original app:
 2. On the original script, delete the `flushShadowOutbox` trigger and clear `V2_SHADOW_URL`. `queueShadowCopy_` then does nothing.
 3. The original script remains the record until Wes points the league at a single engine. The shadow sheet is a beta log after that.
 
-Leave `REQUIRE_SCORE_PASSCODE` off the original script for the whole beta. Phones stay in `wgl-data.json` until the cutover described in `apps-script-auth.md`.
+Leave `REQUIRE_PLAYER_CODE` off the original script for the whole beta. Phones stay in `wgl-data.json` until the cutover described in `apps-script-auth.md`.

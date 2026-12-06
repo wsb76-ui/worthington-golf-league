@@ -1,26 +1,28 @@
-# Apps Script auth for the league passcode
+# Apps Script auth for player codes
 
-v2 no longer reads phone numbers from `wgl-data.json`. It asks for one shared league passcode, posts that code to the scoring engine, and keeps the returned phone book on the phone. A scorecard from v2 includes the same passcode. Admin PINs stay off the client: the script checks a salted hash and returns a short-lived token.
+v2 no longer reads phone numbers from `wgl-data.json`. Each person who signs in does it with the last 4 digits of their own phone on the `Roster` tab (`Player`, `Team`, `HCP`, `Phone`). That code is also their identity: after it matches, v2 knows their name and team and uses that name everywhere it used to ask them to pick one.
 
-This file is the change to paste into the Apps Script project. Do not commit the engine, the hashes, the passcode, the PINs, or any phone numbers.
+Someone without a phone never signs in. Another person in the group adds them to the card and enters their scores. The roster search still lists them.
 
-During the beta, paste this into the **v2 copy** of the script only. The original script stays the official scorer and does not grow a passcode gate. v2 still sends `passcode` on the official post; the current engine ignores fields it does not read, so that extra field does not change official scoring. The shadow copy is the one that checks it. See `v2/docs/shadow-script.md`.
+Admin PINs stay off the client. `verifyAdmin` is unchanged: a salted hash in Script Properties, and a short-lived token.
 
-The original app still reads phones from `wgl-data.json` and still posts scorecards with no passcode. Leave both of those working until v2 replaces it. On the shadow copy, `REQUIRE_SCORE_PASSCODE` can be `true` once the forwarder below is in place, because original-app copies are tagged `source: "orig-app"` and skip the passcode check. A v2 post must match.
+Paste this into the Apps Script project. Do not commit the engine, a phone number, a code, or a PIN.
+
+During the beta, paste the player-code check into the **v2 copy** of the script. The original script stays the official scorer and does not grow this gate. v2 still sends `playerCode` on the official post. The current engine ignores fields it does not read, so that extra field does not change official scoring. The shadow copy checks the code. See `v2/docs/shadow-script.md`.
+
+The original app still reads phones from `wgl-data.json` and still posts scorecards with no code. Leave both of those working until v2 replaces it. On the shadow copy, `REQUIRE_PLAYER_CODE` can be `true`. Posts tagged `source: "orig-app"` skip the code check because the forwarder already proved they came from the official script. A v2 post must match a roster phone.
 
 ## Script Properties
 
-In the Apps Script project: Project Settings → Script properties. Add these keys. Values are hex SHA-256 hashes and random salts, never the passcode or a PIN.
+Project Settings → Script properties. No shared passcode. Do not create `LEAGUE_PASSCODE_SALT` or `LEAGUE_PASSCODE_HASH`.
 
 | Property | Value |
 | --- | --- |
-| `LEAGUE_PASSCODE_SALT` | Random string, at least 16 characters |
-| `LEAGUE_PASSCODE_HASH` | SHA-256 hex of `salt + passcode` |
-| `ADMIN_PIN_SALT` | A different random string |
+| `ADMIN_PIN_SALT` | A random string |
 | `ADMIN_PIN_HASHES` | JSON object of admin name → SHA-256 hex of `salt + pin` |
 | `ADMIN_TOKEN_SECRET` | Another random string, used only to sign admin tokens |
-| `ROSTER_SHEET_ID` | The spreadsheet id the engine already uses, if `getActive()` is not that file |
-| `REQUIRE_SCORE_PASSCODE` | `false` until cutover, then `true` |
+| `ROSTER_SHEET_ID` | The spreadsheet id, if `getActive()` is not the league file. Do not commit the id. |
+| `REQUIRE_PLAYER_CODE` | `false` until cutover, then `true` |
 
 `ADMIN_PIN_HASHES` matches today’s one-PIN-per-person list. Example shape only, not a real hash:
 
@@ -28,30 +30,28 @@ In the Apps Script project: Project Settings → Script properties. Add these ke
 {"Commissioner":"<sha256 hex>"}
 ```
 
-Apps Script’s `CacheService` refuses a lifetime over 6 hours. The token below is an HMAC the script can check for 12 hours without storing it.
+Apps Script’s `CacheService` refuses a lifetime over 6 hours. The admin token below is an HMAC the script can check for 12 hours without storing it. Login lockouts use `CacheService` and stay inside that 6 hour cap.
 
 ## One-time setup
 
-Add a sheet named `Phones` on the league spreadsheet. Row 1 is `Name` and `Phone`. Each following row is one player, with the same spelling the roster uses. This sheet is the private phone list. It is not published.
+Phones already live on the `Roster` tab. Do not add a `Phones` sheet or a `Code` column. The code is only the last 4 digits of `Phone`.
 
-Then run this once from the script editor, with the plaintext only in a sheet you delete afterwards. Do not save the plaintext into the script.
+Run `auditPlayerCodes` from the editor. It logs how many codes collide, and the names of players who cannot log in because they have no phone. It does not log a code or a phone number. Fix any duplicate last-4 before the beta group signs in. Leave players with no phone on the roster so they can still be added to a card.
+
+Then run `setupAuthOnce` once, with the admin PINs only in a sheet you delete afterwards.
 
 1. Make a temporary sheet `Auth Setup`.
-2. Put the league passcode in `A1`.
-3. Put each admin on the next rows: name in column A, PIN in column B. Example: `A2` = the person’s name, `B2` = that person’s PIN.
+2. Row 1 headers: `Name` and `PIN`.
+3. Each following row is one admin. Example: column A is the person’s name, column B is that person’s PIN.
 4. Run `setupAuthOnce`.
 5. Delete the `Auth Setup` sheet.
-6. Confirm Project Settings shows the hash properties and that `A1` is gone.
+6. Confirm Project Settings shows the hash properties and that the PIN cells are gone.
 
 ```javascript
 function setupAuthOnce() {
-  var ss = SpreadsheetApp.getActive();
-  var sheet = ss.getSheetByName('Auth Setup');
+  var sheet = SpreadsheetApp.getActive().getSheetByName('Auth Setup');
   if (!sheet) throw new Error('Add a temporary Auth Setup sheet first.');
   var values = sheet.getDataRange().getValues();
-  var passcode = String(values[0][0] || '').trim();
-  if (!passcode) throw new Error('Put the league passcode in Auth Setup!A1.');
-  var passSalt = Utilities.getUuid();
   var pinSalt = Utilities.getUuid();
   var hashes = {};
   for (var i = 1; i < values.length; i++) {
@@ -60,20 +60,35 @@ function setupAuthOnce() {
     if (!name || !pin) continue;
     hashes[name] = sha256Hex_(pinSalt + pin);
   }
-  if (!Object.keys(hashes).length) throw new Error('Put at least one admin name and PIN under the passcode.');
+  if (!Object.keys(hashes).length) throw new Error('Put at least one admin name and PIN under the header row.');
   PropertiesService.getScriptProperties().setProperties({
-    LEAGUE_PASSCODE_SALT: passSalt,
-    LEAGUE_PASSCODE_HASH: sha256Hex_(passSalt + passcode),
     ADMIN_PIN_SALT: pinSalt,
     ADMIN_PIN_HASHES: JSON.stringify(hashes),
     ADMIN_TOKEN_SECRET: Utilities.getUuid() + Utilities.getUuid(),
-    REQUIRE_SCORE_PASSCODE: 'false'
+    REQUIRE_PLAYER_CODE: 'false'
   });
   sheet.clear();
 }
-```
 
-`sha256Hex_` and `hashesEqual_` are below. Paste them with the handlers.
+function auditPlayerCodes() {
+  var rows = rosterRows_();
+  var byCode = {};
+  var cannot = [];
+  rows.forEach(function (row) {
+    if (!row.code) { cannot.push(row.player); return; }
+    (byCode[row.code] = byCode[row.code] || []).push(row.player);
+  });
+  Logger.log('Players who cannot log in (no phone): ' + cannot.length);
+  cannot.forEach(function (name) { Logger.log('Cannot log in: ' + name); });
+  var dupes = 0;
+  Object.keys(byCode).forEach(function (code) {
+    if (byCode[code].length < 2) return;
+    dupes++;
+    Logger.log('Duplicate last-4, players: ' + byCode[code].join(', '));
+  });
+  Logger.log('Duplicate last-4 groups: ' + dupes);
+}
+```
 
 ## Shared helpers
 
@@ -95,12 +110,66 @@ function hashesEqual_(a, b) {
   return diff === 0;
 }
 
-function passcodeMatches_(passcode) {
-  var props = PropertiesService.getScriptProperties();
-  var salt = props.getProperty('LEAGUE_PASSCODE_SALT') || '';
-  var expected = props.getProperty('LEAGUE_PASSCODE_HASH') || '';
-  if (!salt || !expected || !passcode) return false;
-  return hashesEqual_(sha256Hex_(salt + String(passcode)), expected);
+function digits_(value) {
+  return String(value || '').replace(/\D/g, '');
+}
+
+function rosterSheet_() {
+  var id = PropertiesService.getScriptProperties().getProperty('ROSTER_SHEET_ID');
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+  var sheet = ss.getSheetByName('Roster');
+  if (!sheet) throw new Error('Roster tab is missing.');
+  return sheet;
+}
+
+function headerIndex_(headers, name) {
+  var want = String(name).toLowerCase();
+  for (var i = 0; i < headers.length; i++) {
+    if (String(headers[i] || '').trim().toLowerCase() === want) return i;
+  }
+  return -1;
+}
+
+function rosterRows_() {
+  var values = rosterSheet_().getDataRange().getValues();
+  if (!values.length) return [];
+  var headers = values[0];
+  var playerCol = headerIndex_(headers, 'Player');
+  var teamCol = headerIndex_(headers, 'Team');
+  var phoneCol = headerIndex_(headers, 'Phone');
+  if (playerCol < 0 || phoneCol < 0) throw new Error('Roster needs Player and Phone headers.');
+  var rows = [];
+  for (var i = 1; i < values.length; i++) {
+    var player = String(values[i][playerCol] || '').trim();
+    if (!player) continue;
+    var phoneDigits = digits_(values[i][phoneCol]);
+    rows.push({
+      player: player,
+      team: teamCol < 0 ? '' : values[i][teamCol],
+      phone: String(values[i][phoneCol] || '').trim(),
+      code: phoneDigits.length >= 4 ? phoneDigits.slice(-4) : ''
+    });
+  }
+  return rows;
+}
+
+function findPlayerByCode_(raw) {
+  var want = digits_(raw);
+  if (want.length < 4) return null;
+  want = want.slice(-4);
+  var matches = [];
+  rosterRows_().forEach(function (row) {
+    if (row.code === want) matches.push(row);
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function phoneBook_() {
+  var book = {};
+  rosterRows_().forEach(function (row) {
+    if (row.phone) book[row.player] = row.phone;
+  });
+  return book;
 }
 
 function jsonOut_(obj) {
@@ -110,74 +179,105 @@ function jsonOut_(obj) {
 }
 ```
 
-Use the engine’s existing JSON response helper if it already has one. The objects below are what v2 expects: `{ ok: true, ... }` or `{ ok: false, error: "..." }`.
+Use the engine’s existing JSON response helper if it already has one. v2 expects `{ ok: true, ... }` or `{ ok: false, error: "..." }`.
 
-## getPhones
+`findPlayerByCode_` returns null when two players share a last-4, so a collision cannot sign anybody in. `auditPlayerCodes` is how Wes sees that before it happens. The duplicate log names the players and does not print the digits.
 
-In `doPost`, after the payload is parsed and before scorecard handling:
+## login
+
+Four digits is 10,000 guesses. Failed tries are counted in `CacheService`:
+
+- Each `deviceId` from the phone gets 5 failures, then a 15 minute lock.
+- All devices together get 30 failures in a clock minute. Past that, every try is refused until the next minute.
+
+A wrong code, a lockout, and an unknown device all return the same error. The script does not say which one it was.
 
 ```javascript
-if (data.type === 'getPhones') return jsonOut_(getPhones_(data));
+function loginBlocked_(deviceId) {
+  var cache = CacheService.getScriptCache();
+  var minute = String(Math.floor(Date.now() / 60000));
+  if (Number(cache.get('login-global-' + minute) || '0') >= 30) return true;
+  if (deviceId && cache.get('login-lock-' + deviceId)) return true;
+  return false;
+}
+
+function noteLoginFailure_(deviceId) {
+  var cache = CacheService.getScriptCache();
+  var minute = String(Math.floor(Date.now() / 60000));
+  var globalKey = 'login-global-' + minute;
+  cache.put(globalKey, String(Number(cache.get(globalKey) || '0') + 1), 120);
+  if (!deviceId) return;
+  var failKey = 'login-fail-' + deviceId;
+  var fails = Number(cache.get(failKey) || '0') + 1;
+  if (fails >= 5) {
+    cache.put('login-lock-' + deviceId, '1', 15 * 60);
+    cache.remove(failKey);
+  } else {
+    cache.put(failKey, String(fails), 15 * 60);
+  }
+}
+
+function clearLoginFailures_(deviceId) {
+  if (!deviceId) return;
+  CacheService.getScriptCache().remove('login-fail-' + deviceId);
+}
+
+function login_(data) {
+  var deviceId = String(data && data.deviceId || '');
+  if (loginBlocked_(deviceId)) return { ok: false, error: 'That code didn\'t match.' };
+  var found = findPlayerByCode_(data && data.code);
+  if (!found) {
+    noteLoginFailure_(deviceId);
+    return { ok: false, error: 'That code didn\'t match.' };
+  }
+  clearLoginFailures_(deviceId);
+  return { ok: true, player: found.player, team: found.team, phones: phoneBook_() };
+}
+```
+
+In `doPost`, after the payload is parsed:
+
+```javascript
+if (data.type === 'login') return jsonOut_(login_(data));
 if (data.type === 'verifyAdmin') return jsonOut_(verifyAdmin_(data));
 ```
 
-```javascript
-function phonesSheet_() {
-  var id = PropertiesService.getScriptProperties().getProperty('ROSTER_SHEET_ID');
-  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
-  var sheet = ss.getSheetByName('Phones');
-  if (!sheet) throw new Error('Add a Phones sheet with Name and Phone columns.');
-  return sheet;
-}
+There is no `getPhones` action. The phone book comes back with a successful login. v2 stores the player, the code, and the phone book on the device.
 
-function getPhones_(data) {
-  if (!passcodeMatches_(data && data.passcode)) {
-    return { ok: false, error: 'That passcode didn\'t match.' };
-  }
-  var rows = phonesSheet_().getDataRange().getValues();
-  var phones = {};
-  for (var i = 1; i < rows.length; i++) {
-    var name = String(rows[i][0] || '').trim();
-    var phone = String(rows[i][1] || '').trim();
-    if (name && phone) phones[name] = phone;
-  }
-  return { ok: true, phones: phones };
-}
-```
+## Scorecard code
 
-A wrong code returns `ok: false`. v2 shows “That passcode didn’t match. Try again.” and does not cache it.
-
-## Scorecard passcode
-
-v2 adds `passcode` on the scorecard JSON it already posts (`week`, `date`, `cardType`, `segments`, `cardId`). Call this at the top of `handleScorecard` and return its object instead of saving when it is not null.
+v2 adds `playerCode` on the scorecard JSON it already posts (`week`, `date`, `cardType`, `segments`, `cardId`). The code identifies who is submitting. The card still lists every player in the group, including people who have no phone and cannot sign in.
 
 ```javascript
-function scorePasscodeBlock_(data) {
-  var required = String(PropertiesService.getScriptProperties().getProperty('REQUIRE_SCORE_PASSCODE') || '').toLowerCase() === 'true';
-  if (data && data.passcode) {
-    if (!passcodeMatches_(data.passcode)) return { ok: false, error: 'That passcode didn\'t match.' };
+function playerCodeBlock_(data) {
+  var required = String(PropertiesService.getScriptProperties().getProperty('REQUIRE_PLAYER_CODE') || '').toLowerCase() === 'true';
+  if (data && data.source === 'orig-app') return null;
+  if (data && data.playerCode) {
+    if (!findPlayerByCode_(data.playerCode)) {
+      noteLoginFailure_(data.deviceId);
+      return { ok: false, error: 'That code didn\'t match.' };
+    }
     return null;
   }
-  // The original app posts no passcode. Allow that until cutover.
   if (!required) return null;
-  return { ok: false, error: 'Enter the league passcode.' };
+  return { ok: false, error: 'That code didn\'t match.' };
 }
 ```
 
 ```javascript
 function handleScorecard(data) {
-  var blocked = scorePasscodeBlock_(data);
+  var blocked = playerCodeBlock_(data);
   if (blocked) return blocked;
   // ...the rest of the existing function, unchanged
 }
 ```
 
-While `REQUIRE_SCORE_PASSCODE` is `false`:
+While `REQUIRE_PLAYER_CODE` is `false`:
 
-- A post with no passcode is accepted, so the original app keeps working.
-- A post that includes a passcode, which is every v2 scorecard, must match.
+- A post with no code is accepted, so the original app keeps working.
+- A post that includes `playerCode`, which is every v2 scorecard, must match a roster phone.
 
-After cutover, set the property to `true`. Then a missing passcode is rejected too.
+After cutover, set the property to `true`. Then a missing code is rejected too.
 
 Outing signup posts are not scorecards. This check does not apply to them.
 
@@ -229,15 +329,12 @@ if (!admin) return { ok: false, error: 'Admin sign-in expired. Enter the PIN aga
 
 ## Rollout
 
-Do these in order. Skipping ahead takes phones off the original app, or rejects its scorecards, before v2 is the app people open.
-
-1. Add the `Phones` sheet and fill it from the current roster. Leave `wgl-data.json` as it is, phones included.
-2. Paste the helpers and the three handlers. Set `REQUIRE_SCORE_PASSCODE` to `false`. Deploy a new web app version.
-3. Ship this v2 change. v2 asks for the passcode, caches phones on the device, and sends the passcode with a scorecard. The original app still reads phones from `wgl-data.json` and still posts cards with no passcode.
-4. Tell the league the passcode. Each phone enters it once. Wrong code shows an error and stores nothing. Settings can replace or clear it.
-5. Cutover, only when v2 is the app in use: set `REQUIRE_SCORE_PASSCODE` to `true`, then remove `phone` from every player in `wgl-data.json`. Do not remove those phones earlier. The original roster would go blank.
-6. After cutover, stop writing `phone` when the root admin page publishes. That edit is in `wgl-admin.html`, which this pull request does not change. Until that edit, a later admin publish can put phones back into the public file.
+1. Run `auditPlayerCodes`. Fix duplicate last-4s. Players with no phone stay on `Roster` and are listed as cannot log in. Leave `wgl-data.json` as it is, phones included, until cutover.
+2. Paste the helpers, `login`, and `playerCodeBlock_`. Set `REQUIRE_PLAYER_CODE` to `false`. Deploy a new web app version of the shadow script.
+3. Ship this v2 change. The first screen asks for the last 4 digits. A match shows “Welcome” and that player’s name. The phone book and the code stay on the device. A scorecard sends `playerCode`. The original app still reads phones from `wgl-data.json` and still posts cards with no code.
+4. Cutover, only when v2 is the app in use: set `REQUIRE_PLAYER_CODE` to `true`, then remove `phone` from every player in `wgl-data.json`. Do not remove those phones earlier. The original roster would go blank.
+5. After cutover, stop writing `phone` when the root admin page publishes. That edit is in `wgl-admin.html`, which this pull request does not change.
 
 ## Still public
 
-The PINs in root `wgl-admin.html` are still in the page source. v2 does not ship an admin screen, and this change does not edit that file. They stay visible until a v2 admin screen checks `verifyAdmin`, or until that page is edited to stop embedding them. The hashes in Script Properties are the copy the new check uses. Removing the PINs from the HTML is a separate edit Wes makes by hand.
+The PINs in root `wgl-admin.html` are still in the page source. v2 does not ship an admin screen, and this change does not edit that file. They stay visible until a v2 admin screen checks `verifyAdmin`, or until that page is edited to stop embedding them.

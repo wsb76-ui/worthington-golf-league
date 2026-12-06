@@ -237,7 +237,7 @@ export function renderHome() {
         <img src="./assets/crest.png" alt="" width="30" height="30">
         <div class="serif brand-name">${LEAGUE_NAME}</div>
         <button class="gear" type="button" data-go="settings" aria-label="Settings">⚙</button>
-        <button class="avatar avatar-btn" type="button" data-action="identity" aria-label="Choose your name">${state.identity ? initials(state.identity) : '•'}</button>
+        <button class="avatar avatar-btn" type="button" data-action="identity" aria-label="You">${state.identity ? initials(state.identity) : '•'}</button>
       </div>
       <div class="page hero-copy">
         <div class="eyebrow">${s.eyebrow}</div>
