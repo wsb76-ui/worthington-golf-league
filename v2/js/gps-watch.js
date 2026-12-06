@@ -50,9 +50,25 @@ function onError(err) {
   stop();
 }
 
-function start() {
-  if (watchId != null || !navigator.geolocation) {
-    if (!navigator.geolocation) { status = 'unsupported'; emit(); }
+async function start() {
+  if (watchId != null) return;
+  if (!navigator.geolocation) {
+    status = 'unsupported';
+    emit();
+    return;
+  }
+  let perm = 'unknown';
+  if (navigator.permissions && navigator.permissions.query) {
+    try {
+      perm = (await navigator.permissions.query({ name: 'geolocation' })).state;
+    } catch { /* Safari throws for this name until a watch exists */ }
+  }
+  if (!desired || watchId != null) return;
+  // A denied permission must not call watchPosition again. That call is
+  // what makes the phone ask every time the screen opens.
+  if (perm === 'denied' || (perm === 'unknown' && status === 'denied')) {
+    status = 'denied';
+    emit();
     return;
   }
   status = 'acquiring';
@@ -89,7 +105,7 @@ function stop() {
 
 export function setDesired(on) {
   desired = !!on;
-  if (desired && document.visibilityState === 'visible') start();
+  if (desired && document.visibilityState === 'visible') start().catch(() => {});
   else stop();
 }
 
@@ -106,5 +122,5 @@ export function poke() {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') stop();
-  else if (desired) start();
+  else if (desired) start().catch(() => {});
 });

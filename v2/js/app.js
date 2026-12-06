@@ -11,7 +11,9 @@ import { bindStandings, renderStandings } from './standings.js';
 import { renderNews } from './news.js';
 import { bindRoster, renderPlayer, renderRoster } from './roster.js';
 import { renderMy } from './my.js';
-import { bindSettings, enablePush, renderSettings } from './settings.js';
+import { bindSettings, renderSettings } from './settings.js';
+import { bindPhoneSetup, phoneSetupDone, renderPhoneSetup } from './phone-setup.js';
+import { enablePush, initPush } from './push.js';
 import { bindGps, renderElev, renderGps } from './gps.js';
 import { setDesired } from './gps-watch.js';
 import { commit, go, initialScreen, state, subscribe } from './state.js';
@@ -76,8 +78,9 @@ function draw() {
   bindGo(screen);
   overlay.innerHTML = safe('sheet', renderOverlay);
   bindOverlay(overlay);
-  const watching = state.screen === 'gps' || (state.screen === 'score' && state.scoreMode === 'hole');
-  setDesired(watching);
+  // Location only while the yardage screen is open. The scorecard and the
+  // weather bar must not call geolocation.
+  setDesired(state.screen === 'gps');
   if (state.status === 'ready' && state.screen !== 'home' && state.screen !== 'gps') screen.scrollTop = y;
 }
 
@@ -104,6 +107,7 @@ function renderOverlay() {
   if (state.sheet === 'group') return renderGroup();
   if (state.sheet === 'savefav') return renderSaveFav();
   if (state.sheet === 'welcome') return renderWelcome();
+  if (state.sheet === 'phonesetup') return renderPhoneSetup();
   if (state.sheet === 'alerts') return renderAlerts();
   return '';
 }
@@ -120,6 +124,7 @@ function bindOverlay(root) {
   if (state.sheet === 'signup' || state.sheet === 'outing' || state.sheet === 'day') bindSignup(root);
   if (state.sheet === 'savefav') bindSaveFav(root);
   if (state.sheet === 'welcome') bindWelcome(root);
+  if (state.sheet === 'phonesetup') bindPhoneSetup(root);
   if (state.sheet === 'alerts') bindAlerts(root);
   if (state.sheet === 'live') bindLive(root);
 }
@@ -141,7 +146,7 @@ async function boot() {
   }
   refreshWeather();
   refreshLive();
-  maybeWelcome();
+  maybeFirstRun();
 }
 
 let liveStamp = '';
@@ -199,10 +204,15 @@ function bindAlerts(root) {
   if (skip) skip.addEventListener('click', () => commit({ sheet: null }));
 }
 
-function maybeWelcome() {
-  let done = false;
-  try { done = localStorage.getItem('wgl_welcome_done') === '1'; } catch { /* ignore */ }
-  if (!done && !state.identity && state.status === 'ready') commit({ sheet: 'welcome' });
+function maybeFirstRun() {
+  if (state.status !== 'ready' || state.sheet) return;
+  let welcomeDone = false;
+  try { welcomeDone = localStorage.getItem('wgl_welcome_done') === '1'; } catch { /* ignore */ }
+  if (!welcomeDone && !state.identity) {
+    commit({ sheet: 'welcome' });
+    return;
+  }
+  if (!phoneSetupDone()) commit({ sheet: 'phonesetup' });
 }
 
 export function renderWelcome() {
@@ -227,11 +237,11 @@ export function bindWelcome(root) {
       localStorage.setItem('wgl_identity', name);
       localStorage.setItem('wgl_welcome_done', '1');
     } catch { /* ignore */ }
-    commit({ identity: name, sheet: 'alerts' });
+    commit({ identity: name, sheet: phoneSetupDone() ? null : 'phonesetup' });
   });
   if (skip) skip.addEventListener('click', () => {
     try { localStorage.setItem('wgl_welcome_done', '1'); } catch { /* ignore */ }
-    commit({ sheet: 'alerts' });
+    commit({ sheet: phoneSetupDone() ? null : 'phonesetup' });
   });
 }
 
@@ -247,23 +257,40 @@ if (screenEl) {
   });
 }
 
+function showUpdate() {
+  if (document.getElementById('wgl-update')) return;
+  const b = document.createElement('button');
+  b.id = 'wgl-update';
+  b.type = 'button';
+  b.className = 'update-banner';
+  b.textContent = 'Update available. Tap to reload.';
+  b.addEventListener('click', () => location.reload());
+  document.body.appendChild(b);
+}
+
 if ('serviceWorker' in navigator) {
+  // Only the app cache worker. The push worker lives under ./onesignal/
+  // and is registered by OneSignal. Never unregister either of them.
+  let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('./sw.js', { scope: './' }).then(reg => {
     reg.addEventListener('updatefound', () => {
       const nw = reg.installing;
       if (!nw) return;
       nw.addEventListener('statechange', () => {
-        if (nw.state === 'installed' && navigator.serviceWorker.controller) nw.postMessage({ type: 'SKIP_WAITING' });
+        if (nw.state === 'installed' && hadController) showUpdate();
       });
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => {});
+    });
   }).catch(() => {});
-  let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloaded) return;
-    reloaded = true;
-    location.reload();
+    if (hadController) showUpdate();
+    hadController = true;
   });
 }
+
+initPush();
 
 draw();
 boot();

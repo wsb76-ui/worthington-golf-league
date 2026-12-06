@@ -2,6 +2,7 @@
   "name": "Worthington Golf League",
   "short_name": "WGL",
   "description": "Scorecards, standings, and the Monday schedule for the Worthington Golf League",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

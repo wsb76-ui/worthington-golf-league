@@ -41,7 +41,7 @@ function paintStrip(root) {
   const fix = snap.fix;
   const box = el.querySelector('[data-yards]');
   if (!fix || !g) {
-    box.textContent = snap.status === 'denied' ? 'Location is off' : 'Acquiring GPS…';
+    box.textContent = snap.status === 'denied' ? 'Location is off' : (snap.status === 'acquiring' ? 'Acquiring GPS…' : 'Open the map');
     return;
   }
   const y = yardages(g, fix.coords.latitude, fix.coords.longitude);
@@ -61,7 +61,7 @@ export function attachStrip(root) {
 export function gpsStripHtml() {
   return `<button class="gps-strip" type="button" data-gps-strip data-action="gps">
     <span class="t-label">Yardages</span>
-    <span data-yards>Acquiring GPS…</span>
+    <span data-yards>Open the map</span>
     <span class="text-btn">Map</span>
   </button>`;
 }
