@@ -25,9 +25,38 @@ export const FRONT = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 export const BACK = [10, 11, 12, 13, 14, 15, 16, 17, 18];
 export const ALL = [...FRONT, ...BACK];
 
-// Paper cards: odd weeks are the back nine, even weeks the front.
-export function sideForWeek(week) {
-  return (+week % 2 === 1) ? 'back' : 'front';
+function oppositeSide(side) {
+  return side === 'back' ? 'front' : 'back';
+}
+
+// Paper rotation: odd weeks are the back nine, even weeks the front.
+// settings.sideRotation can change that without editing this rule:
+//   shifts: [5] flips week 5 and every later week (a rainout that moves the rotation)
+//   shifts: [5, 12] flips again from week 12, so the later stretch is back to normal
+//   overrides: { "7": "front" } flips only that week and wins over the shifts
+// A calendar row may also set side to "front" or "back" for that week only.
+export function sideForWeek(week, rotation, calendar) {
+  const n = +week;
+  if (!n) return 'back';
+  let side = (n % 2 === 1) ? 'back' : 'front';
+  const book = rotation || {};
+  const shifts = Array.isArray(book.shifts) ? book.shifts : [];
+  let flips = 0;
+  for (const start of shifts) {
+    if (n >= +start) flips++;
+  }
+  if (flips % 2 === 1) side = oppositeSide(side);
+  const overrides = book.overrides || {};
+  const named = overrides[n] != null ? overrides[n] : overrides[String(n)];
+  if (named === 'front' || named === 'back') return named;
+  const row = (calendar || []).find(c => c && +c.week === n && (c.side === 'front' || c.side === 'back'));
+  if (row) return row.side;
+  return side;
+}
+
+export function leagueSide(league, week) {
+  const settings = league && league.settings;
+  return sideForWeek(week, settings && settings.sideRotation, league && league.calendar);
 }
 
 export function holesFor(side) {
@@ -46,7 +75,7 @@ export function resumeSummary(session) {
   const idx = Math.min(Math.max(+session.hole || 0, 0), Math.max(holes.length - 1, 0));
   return {
     names: session.players.map(p => String(p.name || '').trim().split(/\s+/)[0]).filter(Boolean).join(', '),
-    side: sideLabel(session.side),
+    side: session.eighteen ? '18 holes' : sideLabel(session.side),
     hole: holes[idx]
   };
 }

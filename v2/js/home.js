@@ -1,5 +1,5 @@
 import { COURSE, FIRST_TEE, LEAGUE_NAME, PLAYOFF_FIRST, TZ } from './config.js';
-import { nineTitle, sideForWeek, sideRange } from './course.js';
+import { leagueSide, nineTitle, sideRange } from './course.js';
 import { html, lastName, longDate, placeWord, raw, todayISO } from './format.js';
 import { avatar, svg, windArrow } from './ui.js';
 import { commit, go, saveSession, state } from './state.js';
@@ -59,6 +59,27 @@ export function weekForDate(league, iso) {
   return hit ? +hit.week : null;
 }
 
+// The week a brand-new card should follow: tonight if it is on the calendar,
+// otherwise the nearest league date (last Monday once the week has started).
+export function defaultSideWeek(league, today) {
+  const cal = calendarOf(league);
+  if (today) {
+    const exact = cal.find(c => c.date === today);
+    if (exact) return +exact.week;
+  }
+  const nearest = nearestLeagueDates(cal, today);
+  if (nearest.length && nearest[0].week) return +nearest[0].week;
+  const fallback = league && league.settings && +league.settings.week;
+  return fallback || null;
+}
+
+export function defaultCardSide(league, today) {
+  const week = defaultSideWeek(league, today);
+  if (!week) return null;
+  const side = leagueSide(league, week);
+  return side === 'front' || side === 'back' ? side : null;
+}
+
 // The Monday the card is for, then today's league night, then settings.week.
 export function cardWeek(league, targetDate) {
   const chosen = weekForDate(league, targetDate);
@@ -109,7 +130,7 @@ function story(ctx, league, weeks) {
     };
   }
   const week = ctx.focus.week;
-  const side = sideForWeek(week);
+  const side = leagueSide(league, week);
   const when = longDate(ctx.focus.date);
   const eyebrow = 'Week ' + week + ' · ' + when;
   if (ctx.todayEv) {
@@ -206,7 +227,7 @@ export function renderHome() {
   const playoffNight = ctx.todayEv && (+ctx.todayEv.week === 18 || +ctx.todayEv.week === 19);
   const champs = seasonChampion(standings, weeks);
   const group = state.session.players || [];
-  const side = group.length ? state.session.side : (ctx.focus ? sideForWeek(ctx.focus.week) : 'back');
+  const side = group.length ? state.session.side : (ctx.focus ? leagueSide(league, ctx.focus.week) : 'back');
   const names = group.map(p => lastName(p.name)).join(' · ');
   const wx = state.weather;
 
