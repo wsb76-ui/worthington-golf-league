@@ -338,7 +338,9 @@ function escKeep(s) {
 export function bindHome(root) {
   const start = root.querySelector('[data-action=start]');
   if (start) start.addEventListener('click', () => {
-    if (state.session.players.length) {
+    if (state.session.started) {
+      state.scoreMode = 'setup';
+    } else if (state.session.players.length) {
       state.session.started = true;
       state.scoreMode = 'hole';
       saveSession();
