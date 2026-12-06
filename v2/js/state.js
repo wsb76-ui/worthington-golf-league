@@ -106,7 +106,7 @@ export const state = {
   status: 'loading',
   screen: 'home',
   standingsView: 'teams',
-  resultsOpen: false,
+  resultsOpen: true,
   identity: readIdentity(),
   session: readSession(),
   scoreMode: 'setup',
