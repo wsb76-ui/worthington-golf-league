@@ -90,6 +90,24 @@ export async function postScript(payload, { timeoutMs = 30000 } = {}) {
   }
 }
 
+// Foreground refresh of league JSON. A forced load (first open, pull to
+// refresh) always runs. Otherwise the phone waits a minute, and a file
+// whose lastUpdated stamp did not change is left on screen.
+export const LEAGUE_REFRESH_MS = 60000;
+
+export function shouldRefreshLeague(lastAt, now, force) {
+  if (force) return true;
+  if (!lastAt) return true;
+  return now - lastAt >= LEAGUE_REFRESH_MS;
+}
+
+export function leagueDataChanged(previous, incoming) {
+  const prev = previous && previous.lastUpdated;
+  const next = incoming && incoming.lastUpdated;
+  if (!prev || !next) return true;
+  return prev !== next;
+}
+
 export async function fetchLive() {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);

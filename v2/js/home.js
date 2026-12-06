@@ -75,8 +75,32 @@ function teeLine(settings) {
   return 'First group ' + FIRST_TEE;
 }
 
-function story(ctx) {
-  const settings = (state.league && state.league.settings) || {};
+function weekdayIndex(iso) {
+  if (!iso) return null;
+  const label = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' })
+    .format(new Date(iso + 'T17:00:00Z'));
+  return { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[label];
+}
+
+// Tue–Sat after a league Monday. Sunday stays "up next" for the coming week.
+function afterLeagueDay(ctx) {
+  if (!ctx.cal.length || !ctx.last) return false;
+  const leagueDow = weekdayIndex(ctx.cal[0].date);
+  const todayDow = weekdayIndex(ctx.today);
+  return leagueDow != null && todayDow > leagueDow;
+}
+
+function latestPlayedWeek(weeks, league, fallback) {
+  const nums = Object.keys(playedWeeks(weeks, league)).map(Number).filter(n => !Number.isNaN(n));
+  return nums.length ? Math.max(...nums) : fallback;
+}
+
+export function homeLead(league, weeks) {
+  return story(leagueContext(league), league, weeks || {});
+}
+
+function story(ctx, league, weeks) {
+  const settings = (league && league.settings) || {};
   if (!ctx.focus) {
     return {
       eyebrow: LEAGUE_NAME,
@@ -93,15 +117,7 @@ function story(ctx) {
     return {
       eyebrow,
       title: playoff || (nineTitle(side) + ' tonight'),
-      sub: COURSE + ' · ' + teeLine(settings)
-    };
-  }
-  if (ctx.upcoming && ctx.upcoming.date > ctx.today) {
-    const days = Math.round((new Date(ctx.upcoming.date + 'T12:00:00') - new Date(ctx.today + 'T12:00:00')) / 86400000);
-    return {
-      eyebrow: 'Week ' + ctx.upcoming.week + ' · ' + longDate(ctx.upcoming.date),
-      title: days === 1 ? 'Tomorrow' : days + ' days',
-      sub: 'Next league night · ' + COURSE
+      sub: 'Cards due by 8:45 PM'
     };
   }
   if (ctx.seasonOver) {
@@ -119,6 +135,22 @@ function story(ctx) {
       eyebrow: lastReg ? ('Through week ' + lastReg.week) : 'Season complete',
       title: 'Season complete',
       sub: COURSE + ' · Butler, PA'
+    };
+  }
+  if (afterLeagueDay(ctx)) {
+    const played = latestPlayedWeek(weeks, league, ctx.last.week);
+    return {
+      eyebrow: 'Week ' + played,
+      title: 'Results in',
+      sub: 'Scores have been posted'
+    };
+  }
+  if (ctx.upcoming && ctx.upcoming.date > ctx.today) {
+    const days = Math.round((new Date(ctx.upcoming.date + 'T12:00:00') - new Date(ctx.today + 'T12:00:00')) / 86400000);
+    return {
+      eyebrow: 'Week ' + ctx.upcoming.week + ' · ' + longDate(ctx.upcoming.date),
+      title: days === 1 ? 'Tomorrow' : days + ' days',
+      sub: 'Next league night · ' + COURSE
     };
   }
   return {
@@ -167,7 +199,7 @@ export function renderHome() {
   const league = state.league || {};
   const roster = league.players || {};
   const ctx = leagueContext(league);
-  const s = story(ctx);
+  const s = homeLead(league, state.weeks);
   const weeks = playedWeeks(state.weeks, league);
   const standings = teamStandings(weeks);
   const race = raceCopy(standings.rows, state.identity, roster);
