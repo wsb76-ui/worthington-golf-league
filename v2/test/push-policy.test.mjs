@@ -52,7 +52,7 @@ test('manifest identity stays relative and the cache worker does not take the pu
   assert.equal(manifest.display, 'standalone');
 
   const sw = readFileSync(new URL('./sw.js', root), 'utf8');
-  assert.match(sw, /const CACHE = 'wgl-v2-17'/);
+  assert.match(sw, /const CACHE = 'wgl-v2-18'/);
   assert.equal(sw.includes('.unregister('), false);
   assert.match(sw, /onesignal/);
   const worker = readFileSync(new URL('./onesignal/OneSignalSDKWorker.js', root), 'utf8');

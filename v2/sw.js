@@ -3,7 +3,7 @@
 // This file's URL must stay ./sw.js. The push worker is ./onesignal/OneSignalSDKWorker.js
 // at its own scope. Never unregister either worker. A merge conflict on CACHE
 // should keep the highest wgl-v2-N.
-const CACHE = 'wgl-v2-17';
+const CACHE = 'wgl-v2-18';
 
 function scopePath() {
   return new URL('./', self.location).pathname;
