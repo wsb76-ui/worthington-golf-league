@@ -260,6 +260,7 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .chips { margin-top: 8px; }
 .chip { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .favs { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.resume-card { margin-top: 16px; }
 .fav { text-align: left; border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 10px 14px; }
 .fav span { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
 .empty { color: var(--muted); font-size: 13px; padding: 14px 18px; }

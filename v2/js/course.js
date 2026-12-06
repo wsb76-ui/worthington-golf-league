@@ -40,6 +40,17 @@ export function parsFor(side) {
   return holesFor(side).map(n => HOLES[n].par);
 }
 
+export function resumeSummary(session) {
+  if (!session || !(session.players || []).length) return null;
+  const holes = holesFor(session.side);
+  const idx = Math.min(Math.max(+session.hole || 0, 0), Math.max(holes.length - 1, 0));
+  return {
+    names: session.players.map(p => String(p.name || '').trim().split(/\s+/)[0]).filter(Boolean).join(', '),
+    side: sideLabel(session.side),
+    hole: holes[idx]
+  };
+}
+
 export function sideLabel(side) {
   if (side === 'back') return 'Back 9';
   if (side === '18') return '18 holes';
