@@ -1,4 +1,4 @@
-import { html, raw } from './format.js';
+import { html, pushLabel, raw } from './format.js';
 import { backBar } from './ui.js';
 import { state } from './state.js';
 
@@ -9,7 +9,17 @@ const TAGS = {
   success: ['Update', '']
 };
 
+function notifyPermission() {
+  try {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    return Notification.permission;
+  } catch {
+    return 'unsupported';
+  }
+}
+
 export function renderNews() {
+  const push = pushLabel(notifyPermission());
   const anns = (state.league && state.league.announcements) || [];
   const cards = anns.map(a => {
     const tag = TAGS[a.tag] || TAGS.success;
@@ -24,6 +34,7 @@ export function renderNews() {
   return html`
     ${backBar('League news')}
     <div class="page">
+      ${push.showBanner ? raw('<button class="card pad push-banner" type="button" data-go="settings"><b>Enable notifications</b><span class="t-small">League-night alerts are off until you allow them.</span></button>') : ''}
       ${raw(cards || '<p class="empty">No announcements yet.</p>')}
     </div>`;
 }

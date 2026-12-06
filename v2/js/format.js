@@ -102,6 +102,13 @@ export function toParText(n) {
   return (v > 0 ? '+' : '−') + Math.abs(v);
 }
 
+export function pushLabel(permission) {
+  if (permission === 'granted') return { label: 'Notifications on', disabled: true, showBanner: false };
+  if (permission === 'denied') return { label: 'Blocked. Allow them in iPhone Settings.', disabled: true, showBanner: false };
+  if (permission === 'unsupported') return { label: 'Install to Home Screen to enable', disabled: true, showBanner: false };
+  return { label: 'Enable notifications', disabled: false, showBanner: true };
+}
+
 export function money(n) {
   if (n == null || n === '') return '';
   const v = parseFloat(String(n).replace(/[^0-9.]/g, ''));

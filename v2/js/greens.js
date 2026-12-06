@@ -46,6 +46,119 @@ export function yardages(green, lat, lon) {
   };
 }
 
+let topoSeq = 0;
+
+function det3(m) {
+  return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+    - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+    + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+}
+
+// Top-down green from the four edge points and a plane through the surveyed
+// elevations. The arrow points downhill. Five points show the overall slope.
+export function greenTopo(g) {
+  const keys = ['f', 'rt', 'r', 'l'];
+  if (!g || !g.ee || !g.c || keys.some(k => !g[k])) return '';
+  const lat0 = g.c[0];
+  const mPerLat = 110540;
+  const mPerLon = 111320 * Math.cos(lat0 * Math.PI / 180);
+  const P = {};
+  for (const k of ['f', 'rt', 'r', 'l', 'c']) {
+    if (!g[k]) continue;
+    P[k] = [(g[k][1] - g.c[1]) * mPerLon, (g[k][0] - g.c[0]) * mPerLat];
+  }
+  const ang = Math.atan2(P.r[1] - P.f[1], P.r[0] - P.f[0]) - Math.PI / 2;
+  const rot = ([x, y]) => [x * Math.cos(-ang) - y * Math.sin(-ang), x * Math.sin(-ang) + y * Math.cos(-ang)];
+  const Q = {};
+  for (const k of Object.keys(P)) {
+    const r = rot(P[k]);
+    Q[k] = [r[0], -r[1]];
+  }
+  const pts = Object.keys(Q).filter(k => g.ee[k] != null).map(k => [Q[k][0], Q[k][1], g.ee[k]]);
+  if (pts.length < 3) return '';
+  let sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, sxz = 0, syz = 0, sz = 0;
+  for (const [x, y, z] of pts) {
+    sxx += x * x; sxy += x * y; syy += y * y; sx += x; sy += y; sxz += x * z; syz += y * z; sz += z;
+  }
+  const n = pts.length;
+  const M = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]];
+  const V = [sxz, syz, sz];
+  const D = det3(M);
+  if (!D) return '';
+  const replace = (col, values) => M.map((row, r) => row.map((cell, j) => j === col ? values[r] : cell));
+  const A = det3(replace(0, V)) / D;
+  const B = det3(replace(1, V)) / D;
+  const C = det3(replace(2, V)) / D;
+  const gradeFtPerM = Math.hypot(A, B);
+  const gradePct = gradeFtPerM / 3.28084 * 100;
+  const xs = keys.map(k => Q[k][0]);
+  const ys = keys.map(k => Q[k][1]);
+  const minX = Math.min(...xs) - 4;
+  const maxX = Math.max(...xs) + 4;
+  const minY = Math.min(...ys) - 4;
+  const maxY = Math.max(...ys) + 4;
+  const W = 280;
+  const H = 190;
+  const sc = Math.min(W / (maxX - minX), H / (maxY - minY));
+  const tx = ([x, y]) => [
+    (x - minX) * sc + (W - (maxX - minX) * sc) / 2,
+    (y - minY) * sc + (H - (maxY - minY) * sc) / 2
+  ];
+  const cc = tx(Q.c);
+  const O = keys.map(k => tx(Q[k]));
+  let path = 'M ' + O[0][0].toFixed(1) + ' ' + O[0][1].toFixed(1);
+  for (let i = 0; i < O.length; i++) {
+    const p0 = O[(i - 1 + O.length) % O.length];
+    const p1 = O[i];
+    const p2 = O[(i + 1) % O.length];
+    const p3 = O[(i + 2) % O.length];
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 5, p1[1] + (p2[1] - p0[1]) / 5];
+    const c2 = [p2[0] - (p3[0] - p1[0]) / 5, p2[1] - (p3[1] - p1[1]) / 5];
+    path += ' C ' + c1[0].toFixed(1) + ' ' + c1[1].toFixed(1) + ', ' + c2[0].toFixed(1) + ' ' + c2[1].toFixed(1) + ', ' + p2[0].toFixed(1) + ' ' + p2[1].toFixed(1);
+  }
+  path += ' Z';
+  const zs = pts.map(p => A * p[0] + B * p[1] + C);
+  const zMin = Math.min(...zs);
+  const zMax = Math.max(...zs);
+  const span = zMax - zMin;
+  const step = span > 6 ? Math.ceil(span / 6) : 1;
+  const clip = 'gclip' + (++topoSeq);
+  let contours = '';
+  if (span >= 1 && gradeFtPerM > 0.001) {
+    for (let level = Math.ceil(zMin); level <= Math.floor(zMax); level += step) {
+      const gx = A / gradeFtPerM;
+      const gy = B / gradeFtPerM;
+      const px = -gy;
+      const py = gx;
+      const d = (level - C) / gradeFtPerM;
+      const R = 200;
+      const a = tx([gx * d - px * R, gy * d - py * R]);
+      const b = tx([gx * d + px * R, gy * d + py * R]);
+      contours += '<line x1="' + a[0].toFixed(1) + '" y1="' + a[1].toFixed(1) + '" x2="' + b[0].toFixed(1) + '" y2="' + b[1].toFixed(1) + '" stroke="rgba(255,255,255,.5)" stroke-width="1" stroke-dasharray="1 3"/>';
+    }
+  }
+  let arrow = '';
+  if (gradeFtPerM > 0.001) {
+    const dx = -A / gradeFtPerM;
+    const dy = -B / gradeFtPerM;
+    const len = 26;
+    arrow = '<line x1="' + cc[0].toFixed(1) + '" y1="' + cc[1].toFixed(1) + '" x2="' + (cc[0] + dx * len).toFixed(1) + '" y2="' + (cc[1] + dy * len).toFixed(1) + '" stroke="#fff" stroke-width="2.5" marker-end="url(#ah' + clip + ')"/>';
+  }
+  const yd = (a, b) => Math.round(Math.hypot(Q[a][0] - Q[b][0], Q[a][1] - Q[b][1]) * 1.09361);
+  const gradeTxt = gradePct > 10 ? '10%+ (rough GPS est.)' : gradePct.toFixed(1) + '% grade';
+  return '<svg viewBox="0 0 280 210" class="green-topo" role="img" aria-label="Green slope">'
+    + '<defs><marker id="ah' + clip + '" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#fff"/></marker>'
+    + '<clipPath id="' + clip + '"><path d="' + path + '"/></clipPath></defs>'
+    + '<g transform="translate(0,12)">'
+    + '<path d="' + path + '" fill="#3a7d44" stroke="#a5d6a7" stroke-width="2"/>'
+    + '<g clip-path="url(#' + clip + ')">' + contours + '</g>'
+    + arrow
+    + '<circle cx="' + cc[0].toFixed(1) + '" cy="' + cc[1].toFixed(1) + '" r="3" fill="#fff"/>'
+    + '<text x="140" y="4" text-anchor="middle" font-size="9" fill="currentColor" opacity=".55">BACK · ' + yd('f', 'r') + ' yds deep · ' + yd('l', 'rt') + ' yds wide</text>'
+    + '<text x="140" y="204" text-anchor="middle" font-size="9" fill="currentColor" opacity=".55">FRONT · arrow = downhill · ' + gradeTxt + '</text>'
+    + '</g></svg>';
+}
+
 export function playsLike(green, altMeters, centerYds) {
   if (!green || green.e == null || altMeters == null || centerYds == null) return null;
   const deltaFt = Math.round((green.e - altMeters * 3.28084) / 5) * 5;
