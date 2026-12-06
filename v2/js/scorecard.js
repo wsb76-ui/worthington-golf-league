@@ -1,7 +1,7 @@
 import { SCORE_EMAIL } from './config.js';
-import { HOLES, holesFor, parsFor, scoreRange, sideLabel, sideRange } from './course.js';
-import { esc, html, raw, shortName, toParText } from './format.js';
-import { calendarOf, cardWeek, isLeagueNight } from './home.js';
+import { HOLES, holesFor, parsFor, runningTotal, scoreRange, scoreShape, sideLabel, sideRange } from './course.js';
+import { esc, html, raw, shortName, todayISO } from './format.js';
+import { calendarOf, cardWeek, isLeagueNight, nearestLeagueDates } from './home.js';
 import { bindLive, renderBestStrip } from './live.js';
 import { commit, go, readFavs, saveFav, saveSession, state } from './state.js';
 import { postScript } from './api.js';
@@ -260,20 +260,20 @@ function renderHole() {
   const cards = sess().players.map((p, pi) => {
     const val = (sess().scores[p.name] || [])[hi];
     const t = thru(p.name);
-    const rel = t.toPar;
     const btns = range.map(s => {
-      const under = s < par;
-      const isPar = s === par;
-      const sel = val === s;
-      const cls = ['b', under ? 'u' : '', isPar ? 'par' : '', sel ? 'sel' : ''].filter(Boolean).join(' ');
-      return html`<button class="${raw(cls)}" type="button" data-pick data-pi="${pi}" data-score="${s}">${s}${isPar ? raw('<small>PAR</small>') : ''}</button>`;
-    }).join('');
+        const shape = scoreShape(s, par);
+        const isPar = s === par;
+        const sel = val === s;
+        const cls = ['b', shape, isPar ? 'par' : '', sel ? 'sel' : ''].filter(Boolean).join(' ');
+        return html`<button class="${raw(cls)}" type="button" data-pick data-pi="${pi}" data-score="${s}">${s}${isPar ? raw('<small>PAR</small>') : ''}</button>`;
+      }).join('');
+      const total = runningTotal(t.n, holes.length, t.gross, p.hcp);
     return html`
       <div class="pcard ${val != null ? 'done-p' : ''}">
         <div class="pline">
           <div><span class="who">${shortName(p.name, names)}</span><span class="t-small hcp">HCP ${p.hcp}</span></div>
-          <div>${t.n
-            ? raw(`<span class="vs num ${rel < 0 ? 'neg' : ''}">${toParText(rel)}</span><span class="t-small thru">thru ${t.last}</span>`)
+          <div>${total
+            ? raw(`<span class="vs num">${total}</span>`)
             : raw('<span class="vs num faint">—</span>')}</div>
         </div>
         <div class="btns">${raw(btns)}</div>
@@ -470,7 +470,7 @@ export function bindSaveFav(root) {
 }
 
 export function leagueDateChoices() {
-  return calendarOf(state.league).map(c => ({
+  return nearestLeagueDates(calendarOf(state.league), todayISO()).map(c => ({
     date: c.date,
     label: new Date(c.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
       + (c.week ? ' · Week ' + c.week : '')
@@ -480,7 +480,9 @@ export function leagueDateChoices() {
 export function renderCardType() {
   const step = state.cardTypeStep || 1;
   const dates = leagueDateChoices();
+  const nineName = sess().side === 'back' ? 'back' : 'front';
   const body = step === 1 ? html`
+      ${state.pendingNine ? raw('<button class="choice" type="button" data-type="same">Same as the first 9</button>') : ''}
       <button class="choice" type="button" data-type="league_night">League night</button>
       <p class="t-small">Counts on the Monday you pick. Play ahead is the same idea for a later Monday, if you are posting early.</p>
       <button class="choice" type="button" data-type="play_ahead">Play ahead</button>
@@ -493,7 +495,7 @@ export function renderCardType() {
       <div class="modal" role="dialog">
         <div class="row between">
           ${step === 2 ? raw('<button class="text-btn" type="button" data-action="type-back">Back</button>') : raw('<span></span>')}
-          <div class="serif t-head">${step === 1 ? 'What kind of card?' : 'Which Monday?'}</div>
+          <div class="serif t-head">${step === 1 ? (state.pendingNine ? 'What\'s the ' + nineName + ' 9 for?' : 'What kind of card?') : 'Which Monday?'}</div>
           <span></span>
         </div>
         <div class="choices mt16">${raw(body && body.__raw ? body.__raw : body)}</div>
@@ -504,6 +506,12 @@ export function renderCardType() {
 export function bindCardType(root) {
   root.querySelectorAll('[data-type]').forEach(b => b.addEventListener('click', () => {
     const type = b.dataset.type;
+    if (type === 'same') {
+      state.pendingNine = false;
+      persist();
+      commit({ sheet: null, scoreMode: 'hole' });
+      return;
+    }
     if (type === 'league_night' || type === 'play_ahead') {
       state.cardKind = type;
       state.cardTypeStep = 2;
