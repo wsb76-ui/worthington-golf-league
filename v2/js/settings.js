@@ -1,6 +1,7 @@
-import { COMMISSIONER, NOTIFY_SCOPE } from './config.js';
-import { html, pushLabel } from './format.js';
+import { COMMISSIONER } from './config.js';
+import { html } from './format.js';
 import { bindPlayerCode, playerPanelHtml } from './passcode.js';
+import { enablePush, paintPush, pushView } from './push.js';
 import { backBar } from './ui.js';
 import { commit, state } from './state.js';
 
@@ -54,25 +55,11 @@ export function renderSettings() {
       <div class="t-label mt20">Text size</div>
       ${rawOpts(seg('size', [['md', 'Normal'], ['lg', 'Large'], ['xl', 'Larger']]))}
       <div class="t-label mt20">Notifications</div>
-      <button class="btn ghost mt8" type="button" data-action="push" ${pushNote().disabled ? rawDisabled() : ''}>${pushNote().label}</button>
-      <p class="t-small mt8" id="push-note">League alerts stay inside this v2 install. They do not replace the main app.</p>
+      <p class="t-small mt8" id="push-note">${pushView().note}</p>
+      <button class="btn ghost mt8" type="button" data-action="push">Turn on notifications</button>
+      <button class="btn ghost mt8" type="button" data-action="phone-setup">Phone setup</button>
       ${state.identity === COMMISSIONER ? rawOpts('<div class="t-label mt20">Commissioner</div><a class="hub" href="../wgl-admin.html">Open admin</a>') : rawOpts('<p class="t-small mt20">Admin stays on the commissioner\'s phone.</p>')}
     </div>`;
-}
-
-function rawDisabled() { return { __raw: 'disabled' }; }
-
-function pushPermission() {
-  try {
-    if (typeof Notification === 'undefined') return 'unsupported';
-    return Notification.permission;
-  } catch {
-    return 'unsupported';
-  }
-}
-
-function pushNote() {
-  return pushLabel(pushPermission());
 }
 
 function rawOpts(html) { return { __raw: html }; }
@@ -83,44 +70,9 @@ export function bindSettings(root) {
     commit();
   }));
   const push = root.querySelector('[data-action=push]');
-  if (push) push.addEventListener('click', () => enablePush(root));
+  if (push) push.addEventListener('click', () => enablePush());
+  const setup = root.querySelector('[data-action=phone-setup]');
+  if (setup) setup.addEventListener('click', () => commit({ sheet: 'phonesetup' }));
+  paintPush();
   bindPlayerCode(root);
-}
-
-export async function enablePush(root) {
-  const note = root.querySelector('#push-note');
-  const scope = new URL(NOTIFY_SCOPE, window.location.href).pathname;
-  try {
-    if (!window.OneSignal) {
-      await loadScript('https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js');
-    }
-    window.OneSignalDeferred = window.OneSignalDeferred || [];
-    window.OneSignalDeferred.push(async function (OneSignal) {
-      if (!window.__wgl2Onesignal) {
-        await OneSignal.init({
-          appId: '2d45ee7e-57a8-450f-bbcd-42a872d6ac59',
-          serviceWorkerParam: { scope },
-          serviceWorkerPath: scope + 'OneSignalSDKWorker.js'
-        });
-        window.__wgl2Onesignal = true;
-      }
-      await OneSignal.Notifications.requestPermission();
-      if (note) note.textContent = 'Notifications are on for this install.';
-    });
-  } catch {
-    if ('Notification' in window) {
-      const result = await Notification.requestPermission();
-      if (note) note.textContent = result === 'granted' ? 'Notifications are on.' : 'Notifications were not allowed.';
-    } else if (note) note.textContent = 'This browser cannot show notifications.';
-  }
-}
-
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = src;
-    s.onload = resolve;
-    s.onerror = reject;
-    document.head.appendChild(s);
-  });
 }

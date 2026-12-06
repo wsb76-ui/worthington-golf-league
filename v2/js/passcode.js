@@ -12,6 +12,11 @@ const LOCAL_LOCK_MS = 60000;
 
 let note = '';
 let justWelcomed = false;
+let afterWelcome = null;
+
+export function onWelcomeDone(fn) {
+  afterWelcome = fn;
+}
 let localFails = 0;
 let localLockUntil = 0;
 
@@ -216,9 +221,10 @@ export function bindPlayerCode(root) {
   root.querySelectorAll('[data-player-continue]').forEach(btn => {
     if (btn.dataset.boundPlayer) return;
     btn.dataset.boundPlayer = '1';
-    btn.addEventListener('click', () => {
+      btn.addEventListener('click', () => {
       justWelcomed = false;
-      commit({ sheet: null });
+      if (afterWelcome) afterWelcome();
+      else commit({ sheet: null });
     });
   });
   root.querySelectorAll('[data-player-later]').forEach(btn => {

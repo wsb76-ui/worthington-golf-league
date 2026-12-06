@@ -438,3 +438,15 @@ body[data-color="earth"] { --forest: #6B5A32; --forest-deep: #3E3420; }
 .hub .bank-line { display: block; margin-top: 4px; }
 .choices { max-height: 52vh; overflow: auto; }
 .player-line, .team-hd { width: 100%; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; }
+.setup-steps { margin: 12px 0 0; padding-left: 18px; }
+.setup-steps li { margin-top: 8px; }
+.update-banner {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 80;
+  width: calc(100% - 24px); max-width: 400px;
+  background: var(--forest); color: #F4EFE2; border: 0; border-radius: 14px;
+  padding: 12px 14px; font-weight: 700;
+  box-shadow: 0 10px 24px -12px rgba(0,0,0,.55);
+}
+/* Dashboard slide prompt is on for the Typical Site app. v2 asks only from its own button. */
+#onesignal-slidedown-container, .onesignal-slidedown-container { display: none !important; }
