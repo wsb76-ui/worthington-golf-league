@@ -1,5 +1,5 @@
 import { fetchLive, leagueDataChanged, loadLeagueJson, loadVerifiedWeeks, mergeWeeks, shouldRefreshLeague } from './api.js';
-import { setAsOf } from './format.js';
+import { esc, setAsOf } from './format.js';
 import { bindHome, isLeagueNight, refreshWeather, renderHome } from './home.js';
 import { bindIdentity, renderIdentity } from './identity.js';
 import { bindLive, renderLiveSheet } from './live.js';
@@ -74,12 +74,22 @@ function draw() {
     screen.innerHTML = safe('settings', renderSettings);
     bindSettings(screen);
   }
+  if (state.status === 'ready' && state.screen !== 'home') {
+    screen.insertAdjacentHTML('afterbegin', statusBar());
+  }
   bindGo(screen);
   overlay.innerHTML = safe('sheet', renderOverlay);
   bindOverlay(overlay);
   const watching = state.screen === 'gps' || (state.screen === 'score' && state.scoreMode === 'hole');
   setDesired(watching);
   if (state.status === 'ready' && state.screen !== 'home' && state.screen !== 'gps') screen.scrollTop = y;
+}
+
+function statusBar() {
+  const wx = state.weather;
+  const sync = esc(state.syncLabel || '');
+  const weather = wx ? esc(wx.temp + '° · ' + wx.wind + ' mph · ' + wx.rain + '% rain') : '';
+  return `<div class="status-bar"><span>${sync}</span>${weather ? `<span>${weather}</span>` : ''}</div>`;
 }
 
 function bindGo(root) {
