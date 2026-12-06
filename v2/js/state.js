@@ -23,7 +23,9 @@ function blankSession() {
     cardType: 'league_night',
     targetDate: null,
     started: false,
-    completedSegments: []
+    completedSegments: [],
+    cardId: '',
+    cardFp: ''
   };
 }
 
