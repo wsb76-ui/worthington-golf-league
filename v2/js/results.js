@@ -76,7 +76,7 @@ export function renderResults() {
       </div>
       ${skins.length ? raw(skinsBlock(skins, pot)) : raw(`<p class="t-small mt16">Skins aren't posted for this week.</p>`)}
       ${low && low.player ? raw(lowBlock(low, roster)) : ''}
-      ${me ? raw(yourNight(me, data, board)) : raw(`<button class="text-btn mt16" type="button" data-action="identity">Set your name to see your card</button>`)}
+      ${me ? raw(yourNight(me, data, board)) : raw(`<button class="text-btn mt16" type="button" data-action="identity">Sign in to see your card</button>`)}
       <button class="row between link-row" type="button" data-action="teams">
         <span>All team scores</span><span class="chev">${state.resultsOpen ? '▾' : '›'}</span>
       </button>

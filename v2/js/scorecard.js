@@ -5,6 +5,7 @@ import { calendarOf, cardWeek, defaultCardSide, defaultSideWeek, isLeagueNight, 
 import { bindLive, renderBestStrip } from './live.js';
 import { commit, go, readFavs, readHistory, rememberRound, roundFromSession, saveFav, saveSession, state } from './state.js';
 import { postScript } from './api.js';
+import { bindPlayerCode, playerPanelHtml, readPlayerCode, withPlayerCode } from './passcode.js';
 import { assembleSubmission, buildSegmentEntries, scoresForPlayer, skippedNote, submitBlockReason, summarizeScores } from './card-payload.js';
 import { svg } from './ui.js';
 import { attachStrip, gpsStripHtml, noteHole } from './gps.js';
@@ -115,6 +116,7 @@ export function bindScore(root) {
     go('home');
   });
   bindAdds(root);
+  bindPlayerCode(root);
 }
 
 function bindAdds(root) {
@@ -129,6 +131,8 @@ function searchResults(q) {
   const query = String(q || '').trim().toLowerCase();
   if (!query) return '';
   const taken = new Set(sess().players.map(p => p.name));
+  // A player with no phone cannot sign in. They still belong on a card
+  // that someone else in the group submits.
   const hits = Object.entries(roster())
     .filter(([name]) => !taken.has(name) && name.toLowerCase().includes(query))
     .slice(0, 8);
@@ -514,6 +518,8 @@ function renderReview() {
   const reason = waitingOnBack
     ? 'Finish the front 9, then play the back 9. An 18-hole card submits both nines together.'
     : submitBlockReason(parts);
+  const needsCode = !readPlayerCode();
+  const block = reason || (needsCode ? 'Enter the last 4 digits of your phone number before sending a card.' : '');
   return html`
     <div class="page sheet-page">
       <div class="hdr row between">
@@ -525,8 +531,9 @@ function renderReview() {
       <div class="card mt16">${raw(blocks)}</div>
       ${savedNines && !sess().eighteen ? raw('<p class="t-small mt12">This saved card already has another nine on it. Submit both together, or discard the round and start a new card.</p>') : ''}
       <p class="t-small mt12" ${note ? '' : raw('hidden')}>${note}</p>
-      <p class="err mt12" ${reason ? '' : raw('hidden')}>${reason}</p>
-      <button class="btn forest mt16" type="button" data-action="submit" id="submit-btn" ${reason ? raw('disabled') : ''}>Submit card to the league</button>
+      <p class="err mt12" ${block ? '' : raw('hidden')}>${block}</p>
+      ${needsCode ? raw(playerPanelHtml({ id: 'league-pass-score' })) : ''}
+      <button class="btn forest mt16" type="button" data-action="submit" id="submit-btn" ${block ? raw('disabled') : ''}>Submit card to the league</button>
       <p id="submit-status" class="status-line" hidden></p>
       <button class="btn ghost mt12" type="button" data-action="email-card" id="email-backup" hidden>Email this card instead</button>
       <p class="t-small mt8">Submit sends this card to the league. Email is a backup you choose after a send that was not confirmed.</p>
@@ -746,6 +753,14 @@ async function submitCard(root) {
     }
     return;
   }
+  if (!readPlayerCode()) {
+    if (status) {
+      status.hidden = false;
+      status.className = 'err mt8';
+      status.textContent = 'Enter the last 4 digits of your phone number before sending a card.';
+    }
+    return;
+  }
   submitLock = true;
   if (btn) btn.disabled = true;
   if (emailBtn) emailBtn.hidden = true;
@@ -758,7 +773,7 @@ async function submitCard(root) {
   sess().cardFp = built.fp;
   persist();
   try {
-    const out = await postScript(built.payload);
+    const out = await postScript(withPlayerCode(built.payload));
     const rows = out.rows;
     const dupes = out.dupes;
     rememberRound(roundFromSession(sess(), historyDate()));
