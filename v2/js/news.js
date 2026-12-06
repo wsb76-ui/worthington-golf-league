@@ -40,13 +40,13 @@ export function renderNews() {
 }
 
 export function homeNews() {
-  const anns = ((state.league && state.league.announcements) || []).slice(0, 2);
+  const anns = ((state.league && state.league.announcements) || []).slice(0, 3);
   if (!anns.length) return '';
   return html`
     <div class="page block">
       <div class="t-label">League news</div>
       <div class="card flush mt8">
-        ${raw(anns.map(a => html`<button class="hub" type="button" data-go="news"><b>${a.title || ''}</b><span>${a.date || ''}</span></button>`).join(''))}
+        ${raw(anns.map(a => html`<button class="news-home" type="button" data-go="news"><b>${a.title || ''}</b><span>${a.body || ''}</span><span class="t-small">${a.date || ''}</span></button>`).join(''))}
       </div>
     </div>`;
 }
