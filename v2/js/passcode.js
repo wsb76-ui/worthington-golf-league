@@ -221,7 +221,7 @@ export function bindPlayerCode(root) {
   root.querySelectorAll('[data-player-continue]').forEach(btn => {
     if (btn.dataset.boundPlayer) return;
     btn.dataset.boundPlayer = '1';
-      btn.addEventListener('click', () => {
+    btn.addEventListener('click', () => {
       justWelcomed = false;
       if (afterWelcome) afterWelcome();
       else commit({ sheet: null });

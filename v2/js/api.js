@@ -1,4 +1,4 @@
-import { DATA_URL, FALLBACK_DATA_URL, SCRIPT_URL, VERIFIED_WEEKS_URL } from './config.js';
+import { DATA_URL, FALLBACK_DATA_URL, SCRIPT_URL, SHADOW_SCRIPT_URL, SHADOW_TIMEOUT_MS, VERIFIED_WEEKS_URL } from './config.js';
 import { cacheLeague, readLeagueCache } from './state.js';
 
 async function fetchJson(url) {
@@ -86,13 +86,18 @@ export function parseScriptReply(httpOk, text) {
   return { confirmed: !!(httpOk && body && body.ok === true), body };
 }
 
-export async function postScript(payload, { timeoutMs = 30000 } = {}) {
+export async function postScript(payload, { timeoutMs = 30000, url = SCRIPT_URL } = {}) {
+  if (!url) {
+    const err = new Error('No league server is configured.');
+    err.confirmed = false;
+    throw err;
+  }
   const form = new URLSearchParams();
   form.append('data', JSON.stringify(payload));
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const resp = await fetch(SCRIPT_URL, { method: 'POST', body: form, signal: ctrl.signal });
+    const resp = await fetch(url, { method: 'POST', body: form, signal: ctrl.signal });
     const parsed = parseScriptReply(resp.ok, await resp.text());
     if (!parsed.confirmed) {
       const err = new Error((parsed.body && parsed.body.error) || 'The league server did not confirm this was saved.');
@@ -105,6 +110,104 @@ export async function postScript(payload, { timeoutMs = 30000 } = {}) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+const SHADOW_QUEUE_KEY = 'wgl2_shadow_queue';
+
+function queueStore() {
+  try { return localStorage; } catch { return null; }
+}
+
+export function readShadowQueue() {
+  const store = queueStore();
+  if (!store) return [];
+  try {
+    const parsed = JSON.parse(store.getItem(SHADOW_QUEUE_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeShadowQueue(items) {
+  const store = queueStore();
+  if (!store) return;
+  try { store.setItem(SHADOW_QUEUE_KEY, JSON.stringify(items.slice(-30))); } catch { /* private mode */ }
+}
+
+export function enqueueShadow(payload) {
+  if (!payload || !payload.cardId) return;
+  const rest = readShadowQueue().filter(item => item.cardId !== payload.cardId);
+  rest.push(payload);
+  writeShadowQueue(rest);
+  scheduleShadowRetry();
+}
+
+function dropShadow(cardId) {
+  if (!cardId) return;
+  writeShadowQueue(readShadowQueue().filter(item => item.cardId !== cardId));
+}
+
+let shadowRetryTimer = 0;
+
+function scheduleShadowRetry() {
+  if (shadowRetryTimer) return;
+  shadowRetryTimer = setTimeout(() => {
+    shadowRetryTimer = 0;
+    retryShadowQueue();
+  }, 30000);
+  if (shadowRetryTimer.unref) shadowRetryTimer.unref();
+}
+
+// The original engine ignores fields it does not read, so playerCode and
+// source travel with the official post and do not change how it scores.
+export function tagCard(payload, source) {
+  return { ...(payload || {}), source };
+}
+
+export async function postShadowCard(payload, options = {}) {
+  const url = options.url !== undefined ? options.url : SHADOW_SCRIPT_URL;
+  if (!url) return { skipped: true };
+  const post = options.post || postScript;
+  const timeoutMs = options.timeoutMs || SHADOW_TIMEOUT_MS;
+  const card = tagCard(payload, 'v2-app');
+  try {
+    const body = await post(card, { timeoutMs, url });
+    dropShadow(card.cardId);
+    return body;
+  } catch {
+    enqueueShadow(card);
+    return { queued: true };
+  }
+}
+
+// Official reply decides success. The shadow post runs beside it and cannot
+// reject, delay, or throw into the player's submit.
+export function submitScorecard(payload, options = {}) {
+  const card = tagCard(payload, 'v2-app');
+  const officialPost = options.officialPost || (body => postScript(body, { timeoutMs: 30000, url: SCRIPT_URL }));
+  const shadowPost = options.shadowPost || (body => postShadowCard(body));
+  Promise.resolve()
+    .then(() => shadowPost(card))
+    .catch(() => {});
+  return Promise.resolve().then(() => officialPost(card));
+}
+
+export async function retryShadowQueue(options = {}) {
+  const url = options.url !== undefined ? options.url : SHADOW_SCRIPT_URL;
+  if (!url) return readShadowQueue();
+  const post = options.post || postScript;
+  const timeoutMs = options.timeoutMs || SHADOW_TIMEOUT_MS;
+  const keep = [];
+  for (const item of readShadowQueue()) {
+    try {
+      await post(item, { timeoutMs, url });
+    } catch {
+      keep.push(item);
+    }
+  }
+  writeShadowQueue(keep);
+  return keep;
 }
 
 // Foreground refresh of league JSON. A forced load (first open, pull to
