@@ -1,5 +1,5 @@
-import { fetchLive, loadLeagueJson, loadVerifiedWeeks, mergeWeeks } from './api.js';
-import { setAsOf } from './format.js';
+import { fetchLive, leagueDataChanged, loadLeagueJson, loadVerifiedWeeks, mergeWeeks, retryShadowQueue, shouldRefreshLeague } from './api.js';
+import { esc, setAsOf } from './format.js';
 import { bindHome, isLeagueNight, refreshWeather, renderHome } from './home.js';
 import { bindIdentity, renderIdentity } from './identity.js';
 import { bindLive, renderLiveSheet } from './live.js';
@@ -9,9 +9,12 @@ import { bindSchedule, bindSignup, renderDay, renderOuting, renderSchedule } fro
 import { bindCardType, bindSaveFav, bindScore, renderCardType, renderSaveFav, renderScore } from './scorecard.js';
 import { bindStandings, renderStandings } from './standings.js';
 import { renderNews } from './news.js';
+import { bindPlayerCode, onWelcomeDone, playerPanelHtml, readPlayer } from './passcode.js';
 import { bindRoster, renderPlayer, renderRoster } from './roster.js';
 import { renderMy } from './my.js';
-import { bindSettings, enablePush, renderSettings } from './settings.js';
+import { bindSettings, renderSettings } from './settings.js';
+import { bindPhoneSetup, phoneSetupDone, renderPhoneSetup } from './phone-setup.js';
+import { enablePush, initPush } from './push.js';
 import { bindGps, renderElev, renderGps } from './gps.js';
 import { setDesired } from './gps-watch.js';
 import { commit, go, initialScreen, state, subscribe } from './state.js';
@@ -73,12 +76,23 @@ function draw() {
     screen.innerHTML = safe('settings', renderSettings);
     bindSettings(screen);
   }
+  if (state.status === 'ready' && state.screen !== 'home') {
+    screen.insertAdjacentHTML('afterbegin', statusBar());
+  }
   bindGo(screen);
   overlay.innerHTML = safe('sheet', renderOverlay);
   bindOverlay(overlay);
-  const watching = state.screen === 'gps' || (state.screen === 'score' && state.scoreMode === 'hole');
-  setDesired(watching);
+  // Location only while the yardage screen is open. The scorecard and the
+  // weather bar must not call geolocation.
+  setDesired(state.screen === 'gps');
   if (state.status === 'ready' && state.screen !== 'home' && state.screen !== 'gps') screen.scrollTop = y;
+}
+
+function statusBar() {
+  const wx = state.weather;
+  const sync = esc(state.syncLabel || '');
+  const weather = wx ? esc(wx.temp + '° · ' + wx.wind + ' mph · ' + wx.rain + '% rain') : '';
+  return `<div class="status-bar"><span>${sync}</span>${weather ? `<span>${weather}</span>` : ''}</div>`;
 }
 
 function bindGo(root) {
@@ -104,6 +118,7 @@ function renderOverlay() {
   if (state.sheet === 'group') return renderGroup();
   if (state.sheet === 'savefav') return renderSaveFav();
   if (state.sheet === 'welcome') return renderWelcome();
+  if (state.sheet === 'phonesetup') return renderPhoneSetup();
   if (state.sheet === 'alerts') return renderAlerts();
   return '';
 }
@@ -120,28 +135,49 @@ function bindOverlay(root) {
   if (state.sheet === 'signup' || state.sheet === 'outing' || state.sheet === 'day') bindSignup(root);
   if (state.sheet === 'savefav') bindSaveFav(root);
   if (state.sheet === 'welcome') bindWelcome(root);
+  if (state.sheet === 'phonesetup') bindPhoneSetup(root);
   if (state.sheet === 'alerts') bindAlerts(root);
   if (state.sheet === 'live') bindLive(root);
+  if (state.sheet === 'player') bindPlayerCode(root);
 }
 
 subscribe(draw);
 
-async function boot() {
+let leagueFetchedAt = 0;
+
+function syncText(source) {
+  if (source === 'cache') return 'Offline copy';
+  return 'Updated ' + new Date().toLocaleTimeString('en-US', {
+    hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'
+  });
+}
+
+async function loadLeague({ force = false } = {}) {
+  const now = Date.now();
+  if (!shouldRefreshLeague(leagueFetchedAt, now, force)) return;
+  leagueFetchedAt = now;
   try {
     const [verified, loaded] = await Promise.all([loadVerifiedWeeks(), loadLeagueJson()]);
+    if (!force && state.league && !leagueDataChanged(state.league, loaded.json)) return;
     commit({
       league: loaded.json,
       weeks: mergeWeeks(verified, loaded.json),
       verified,
       status: 'ready',
-      syncLabel: loaded.source === 'cache' ? 'Offline copy' : ('Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }))
+      syncLabel: syncText(loaded.source)
     });
   } catch (err) {
-    commit({ status: 'error', syncLabel: err.message || 'Offline' });
+    if (!state.league) commit({ status: 'error', syncLabel: err.message || 'Offline' });
+    else commit({ syncLabel: 'Offline copy' });
   }
+}
+
+async function boot() {
+  retryShadowQueue();
+  await loadLeague({ force: true });
   refreshWeather();
   refreshLive();
-  maybeWelcome();
+  maybeFirstRun();
 }
 
 let liveStamp = '';
@@ -171,7 +207,10 @@ async function refreshLive() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') refreshLive();
+  if (document.visibilityState !== 'visible') return;
+  retryShadowQueue();
+  loadLeague();
+  refreshLive();
 });
 setInterval(() => {
   if (document.visibilityState === 'visible') refreshLive();
@@ -195,44 +234,31 @@ function renderAlerts() {
 function bindAlerts(root) {
   const on = root.querySelector('[data-action=alerts-on]');
   const skip = root.querySelector('[data-action=alerts-skip]');
-  if (on) on.addEventListener('click', () => enablePush(root));
+  if (on) on.addEventListener('click', () => enablePush());
   if (skip) skip.addEventListener('click', () => commit({ sheet: null }));
 }
 
-function maybeWelcome() {
-  let done = false;
-  try { done = localStorage.getItem('wgl_welcome_done') === '1'; } catch { /* ignore */ }
-  if (!done && !state.identity && state.status === 'ready') commit({ sheet: 'welcome' });
+onWelcomeDone(() => {
+  commit({ sheet: phoneSetupDone() ? null : 'phonesetup' });
+});
+
+function maybeFirstRun() {
+  if (state.status !== 'ready' || state.sheet) return;
+  if (!readPlayer()) {
+    commit({ sheet: 'welcome' });
+    return;
+  }
+  if (!phoneSetupDone()) commit({ sheet: 'phonesetup' });
 }
 
 export function renderWelcome() {
-  const names = Object.keys((state.league && state.league.players) || {}).sort((a, b) => a.localeCompare(b));
-  const opts = '<option value="">Pick your name</option>' + names.map(n => `<option value="${n.replace(/"/g, '&quot;')}">${n.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</option>`).join('');
   return `<div class="modal-scrim"><div class="modal" role="dialog">
-    <div class="serif t-head">Welcome to WGL</div>
-    <p class="t-small mt8">Pick your name once. It stays on this phone and unlocks your stats.</p>
-    <select id="welcome-name" class="search mt16">${opts}</select>
-    <button class="btn forest mt16" type="button" data-action="welcome-save">That's me</button>
-    <button class="text-btn mt8" type="button" data-action="welcome-skip">Skip for now</button>
+    ${playerPanelHtml({ id: 'player-code-welcome' })}
   </div></div>`;
 }
 
 export function bindWelcome(root) {
-  const save = root.querySelector('[data-action=welcome-save]');
-  const skip = root.querySelector('[data-action=welcome-skip]');
-  if (save) save.addEventListener('click', () => {
-    const name = root.querySelector('#welcome-name').value;
-    if (!name) return;
-    try {
-      localStorage.setItem('wgl_identity', name);
-      localStorage.setItem('wgl_welcome_done', '1');
-    } catch { /* ignore */ }
-    commit({ identity: name, sheet: 'alerts' });
-  });
-  if (skip) skip.addEventListener('click', () => {
-    try { localStorage.setItem('wgl_welcome_done', '1'); } catch { /* ignore */ }
-    commit({ sheet: 'alerts' });
-  });
+  bindPlayerCode(root);
 }
 
 const screenEl = document.getElementById('screen');
@@ -247,23 +273,40 @@ if (screenEl) {
   });
 }
 
+function showUpdate() {
+  if (document.getElementById('wgl-update')) return;
+  const b = document.createElement('button');
+  b.id = 'wgl-update';
+  b.type = 'button';
+  b.className = 'update-banner';
+  b.textContent = 'Update available. Tap to reload.';
+  b.addEventListener('click', () => location.reload());
+  document.body.appendChild(b);
+}
+
 if ('serviceWorker' in navigator) {
+  // Only the app cache worker. The push worker lives under ./onesignal/
+  // and is registered by OneSignal. Never unregister either of them.
+  let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('./sw.js', { scope: './' }).then(reg => {
     reg.addEventListener('updatefound', () => {
       const nw = reg.installing;
       if (!nw) return;
       nw.addEventListener('statechange', () => {
-        if (nw.state === 'installed' && navigator.serviceWorker.controller) nw.postMessage({ type: 'SKIP_WAITING' });
+        if (nw.state === 'installed' && hadController) showUpdate();
       });
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => {});
+    });
   }).catch(() => {});
-  let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloaded) return;
-    reloaded = true;
-    location.reload();
+    if (hadController) showUpdate();
+    hadController = true;
   });
 }
+
+initPush();
 
 draw();
 boot();

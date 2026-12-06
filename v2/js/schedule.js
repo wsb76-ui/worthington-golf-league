@@ -1,9 +1,9 @@
 import { COURSE, FIRST_TEE } from './config.js';
-import { sideForWeek, sideLabel } from './course.js';
-import { html, monthKey, raw, weekdayShort } from './format.js';
+import { leagueSide, sideLabel } from './course.js';
+import { html, longDate, monthKey, raw, weekdayShort } from './format.js';
 import { calendarOf, isLeagueNight, leagueContext } from './home.js';
 import { postScript } from './api.js';
-import { commit, state } from './state.js';
+import { commit, go, state } from './state.js';
 import { backBar } from './ui.js';
 import { todayISO } from './format.js';
 
@@ -66,11 +66,59 @@ function allPast() {
   return cal.length && cal[cal.length - 1].date < today;
 }
 
+const TYPE_PILL = {
+  league: ['League', 'sage'],
+  outing: ['Outing', 'gold'],
+  meeting: ['Meeting', 'slate'],
+  playoff: ['Playoffs', 'gold'],
+  season: ['Season', 'clay']
+};
+
+export function prizeLines(prizes) {
+  if (!prizes) return [];
+  return [
+    ['Low gross', prizes.p1],
+    ['Low net', prizes.p2],
+    ['Closest to the pin', prizes.p3],
+    ['Long drive', prizes.p4],
+    ['Season champion', prizes.p5]
+  ].filter(([, text]) => String(text || '').trim());
+}
+
+// A published calEvents list replaces the generated Mondays. An empty list
+// leaves the season calendar and the two outings in place.
+export function eventsFromPublished(league) {
+  const list = league && league.calEvents;
+  if (!Array.isArray(list) || !list.length) return null;
+  const rows = [];
+  for (const event of list) {
+    if (!event || !event.date || !(event.name || event.title)) continue;
+    const type = event.type || 'league';
+    const meta = TYPE_PILL[type] || TYPE_PILL.league;
+    const name = event.name || event.title;
+    rows.push({
+      date: String(event.date).slice(0, 10),
+      title: name,
+      sub: event.sub || '',
+      pill: meta[0],
+      pillClass: meta[1],
+      kind: type === 'outing' ? 'outing' : 'event',
+      which: type === 'outing' && String(name).toLowerCase().includes('mid') ? 'mid' : 'end',
+      type,
+      posted: false
+    });
+  }
+  rows.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  return rows.length ? rows : null;
+}
+
 function buildEvents(ctx) {
+  const published = eventsFromPublished(state.league);
+  if (published) return published;
   const weeks = state.weeks || {};
   const rows = ctx.cal.map(c => {
     const week = +c.week;
-    const side = sideLabel(sideForWeek(week));
+    const side = sideLabel(leagueSide(state.league, week));
     const posted = !!((weeks[week] && weeks[week].players) || []).length;
     let title = 'Week ' + week;
     let sub = side;
@@ -188,7 +236,7 @@ export function renderDay() {
   const events = buildEvents(ctx).filter(e => e.date === dayOpen);
   const body = events.map(e => `<div class="trow"><div class="grow"><div class="who">${esc(e.title)}</div><div class="t-small">${esc(e.sub)}</div></div></div>`).join('');
   return `<div class="modal-scrim" data-close-sheet><div class="modal" role="dialog">
-    <div class="serif t-head">${esc(dayOpen)}</div>
+    <div class="serif t-head">${esc(longDate(dayOpen) || dayOpen)}</div>
     <div class="card flush mt12">${body || '<div class="empty">No league that day.</div>'}</div>
     ${events.some(e => e.kind === 'outing') ? '<button class="btn forest mt12" type="button" data-open-outing="' + (events.find(e => e.kind === 'outing').which) + '">Outing details</button>' : ''}
     <button class="btn ghost mt12" type="button" data-close-sheet>Close</button>
@@ -214,9 +262,12 @@ export function renderOuting() {
   ].filter(Boolean).map(line => `<p class="mt8">${esc(line)}</p>`).join('');
   const people = signups.map(s => `<div class="trow"><div class="who">${esc(s.name)}</div></div>`).join('');
   const teamRows = teams.map(t => `<div class="trow"><b>${esc(t.num)}</b><div class="grow">${(t.players || []).map(p => `<div>${esc(p)}</div>`).join('')}</div></div>`).join('');
+  const prizes = prizeLines(o.prizes).map(([name, text]) => `<div class="trow"><div class="grow"><div class="who">${esc(name)}</div><div class="t-small">${esc(text)}</div></div></div>`).join('');
   return `<div class="modal-scrim" data-close-sheet><div class="modal" role="dialog">
     <div class="serif t-head">${esc(label)}</div>
     ${detail || '<p class="t-small mt8">Details coming soon.</p>'}
+    ${prizes ? `<div class="t-label mt16">Prizes</div><div class="card flush mt8">${prizes}</div>` : ''}
+    <button class="btn forest mt16" type="button" data-action="open-score">Open scorecard</button>
     ${people ? `<div class="t-label mt16">Signed up · ${signups.length}</div><div class="card flush mt8">${people}</div>` : '<p class="t-small mt12">No sign-ups posted.</p>'}
     ${teamRows ? `<div class="t-label mt16">Teams</div><div class="card flush mt8">${teamRows}</div>` : ''}
     ${past ? '' : '<button class="btn forest mt16" type="button" data-action="send-signup">Sign up</button>'}
@@ -275,6 +326,11 @@ export function bindSchedule(root) {
 }
 
 export function bindSignup(root) {
+  const openScore = root.querySelector('[data-action=open-score]');
+  if (openScore) openScore.addEventListener('click', () => {
+    commit({ sheet: null });
+    go('score');
+  });
   const btn = root.querySelector('[data-action=send-signup]');
   if (btn) btn.addEventListener('click', async () => {
     const nameEl = root.querySelector('#signup-name');
@@ -282,7 +338,7 @@ export function bindSignup(root) {
     const name = (nameEl ? nameEl.value : state.identity || '').trim();
     const notes = notesEl ? notesEl.value.trim() : '';
     const status = root.querySelector('#signup-status');
-    if (!name) { if (status) { status.hidden = false; status.textContent = 'Set your name in Settings first.'; } return; }
+    if (!name) { if (status) { status.hidden = false; status.textContent = 'Sign in first.'; } return; }
     const which = signupWhich;
     const o = which === 'mid' ? (state.league.outing || {}) : (state.league.outing2 || {});
     const label = which === 'mid' ? 'Mid-Season' : 'End-of-Season';
@@ -310,7 +366,7 @@ export function bindSignup(root) {
   if (remove) remove.addEventListener('click', async () => {
     const name = state.identity;
     const status = root.querySelector('#signup-status');
-    if (!name) { if (status) { status.hidden = false; status.textContent = 'Set your name first.'; } return; }
+    if (!name) { if (status) { status.hidden = false; status.textContent = 'Sign in first.'; } return; }
     const which = signupWhich;
     const o = which === 'mid' ? (state.league.outing || {}) : (state.league.outing2 || {});
     const label = which === 'mid' ? 'Mid-Season' : 'End-of-Season';

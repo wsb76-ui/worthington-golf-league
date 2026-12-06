@@ -1,4 +1,4 @@
-import { html, raw } from './format.js';
+import { html, pushLabel, raw } from './format.js';
 import { backBar } from './ui.js';
 import { state } from './state.js';
 
@@ -9,7 +9,17 @@ const TAGS = {
   success: ['Update', '']
 };
 
+function notifyPermission() {
+  try {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    return Notification.permission;
+  } catch {
+    return 'unsupported';
+  }
+}
+
 export function renderNews() {
+  const push = pushLabel(notifyPermission());
   const anns = (state.league && state.league.announcements) || [];
   const cards = anns.map(a => {
     const tag = TAGS[a.tag] || TAGS.success;
@@ -24,18 +34,19 @@ export function renderNews() {
   return html`
     ${backBar('League news')}
     <div class="page">
+      ${push.showBanner ? raw('<button class="card pad push-banner" type="button" data-go="settings"><b>Enable notifications</b><span class="t-small">League-night alerts are off until you allow them.</span></button>') : ''}
       ${raw(cards || '<p class="empty">No announcements yet.</p>')}
     </div>`;
 }
 
 export function homeNews() {
-  const anns = ((state.league && state.league.announcements) || []).slice(0, 2);
+  const anns = ((state.league && state.league.announcements) || []).slice(0, 3);
   if (!anns.length) return '';
   return html`
     <div class="page block">
       <div class="t-label">League news</div>
       <div class="card flush mt8">
-        ${raw(anns.map(a => html`<button class="hub" type="button" data-go="news"><b>${a.title || ''}</b><span>${a.date || ''}</span></button>`).join(''))}
+        ${raw(anns.map(a => html`<button class="news-home" type="button" data-go="news"><b>${a.title || ''}</b><span>${a.body || ''}</span><span class="t-small">${a.date || ''}</span></button>`).join(''))}
       </div>
     </div>`;
 }

@@ -1,10 +1,12 @@
-import { SCORE_EMAIL } from './config.js';
-import { HOLES, holesFor, parsFor, scoreRange, sideLabel, sideRange } from './course.js';
-import { esc, html, raw, shortName, toParText } from './format.js';
-import { calendarOf, cardWeek, isLeagueNight } from './home.js';
+import { SCORE_EMAIL, TZ } from './config.js';
+import { HOLES, holesFor, parsFor, resumeSummary, runningTotal, scoreRange, scoreShape, sideLabel, sideRange } from './course.js';
+import { esc, html, raw, shortName, todayISO } from './format.js';
+import { calendarOf, cardWeek, defaultCardSide, defaultSideWeek, isLeagueNight, nearestLeagueDates } from './home.js';
 import { bindLive, renderBestStrip } from './live.js';
-import { commit, go, readFavs, saveFav, saveSession, state } from './state.js';
-import { postScript } from './api.js';
+import { commit, go, readFavs, readHistory, rememberRound, roundFromSession, saveFav, saveSession, state } from './state.js';
+import { submitScorecard } from './api.js';
+import { bindPlayerCode, playerPanelHtml, readPlayerCode, withPlayerCode } from './passcode.js';
+import { assembleSubmission, buildSegmentEntries, scoresForPlayer, skippedNote, submitBlockReason, summarizeScores } from './card-payload.js';
 import { svg } from './ui.js';
 import { attachStrip, gpsStripHtml, noteHole } from './gps.js';
 
@@ -40,17 +42,32 @@ export function bindScore(root) {
   if (fav) fav.addEventListener('click', () => {
     commit({ sheet: 'savefav' });
   });
-  const clear = root.querySelector('[data-action=clear]');
-  if (clear) clear.addEventListener('click', () => {
+  const clearRound = () => {
     sess().players = [];
     sess().scores = {};
     sess().hole = 0;
     sess().started = false;
     sess().completedSegments = [];
+    sess().eighteen = false;
+    sess().sideChosen = false;
+    sess().cardId = '';
+    sess().cardFp = '';
     persist();
     commit({ scoreMode: 'setup' });
+  };
+  const clear = root.querySelector('[data-action=clear]');
+  if (clear) clear.addEventListener('click', clearRound);
+  const discard = root.querySelector('[data-action=discard]');
+  if (discard) discard.addEventListener('click', clearRound);
+  const resume = root.querySelector('[data-action=resume]');
+  if (resume) resume.addEventListener('click', () => {
+    sess().started = true;
+    state.scoreMode = 'hole';
+    persist();
+    commit();
   });
   root.querySelectorAll('[data-fav]').forEach(b => b.addEventListener('click', () => loadFav(+b.dataset.fav)));
+  root.querySelectorAll('[data-recent]').forEach(b => b.addEventListener('click', () => loadRecent(+b.dataset.recent)));
   const search = root.querySelector('#setup-search');
   if (search) search.addEventListener('input', () => {
     const box = root.querySelector('#setup-results');
@@ -79,8 +96,8 @@ export function bindScore(root) {
   if (back) back.addEventListener('click', () => commit({ scoreMode: 'hole' }));
   const submit = root.querySelector('[data-action=submit]');
   if (submit) submit.addEventListener('click', () => submitCard(root));
-  const nine = root.querySelector('[data-action=second-nine]');
-  if (nine) nine.addEventListener('click', addSecondNine);
+  const email = root.querySelector('[data-action=email-card]');
+  if (email) email.addEventListener('click', () => emailCard());
   root.querySelectorAll('[data-purpose]').forEach(b => b.addEventListener('click', () => {
     const p = sess().players[+b.dataset.pi];
     if (!p) return;
@@ -99,6 +116,7 @@ export function bindScore(root) {
     go('home');
   });
   bindAdds(root);
+  bindPlayerCode(root);
 }
 
 function bindAdds(root) {
@@ -113,6 +131,8 @@ function searchResults(q) {
   const query = String(q || '').trim().toLowerCase();
   if (!query) return '';
   const taken = new Set(sess().players.map(p => p.name));
+  // A player with no phone cannot sign in. They still belong on a card
+  // that someone else in the group submits.
   const hits = Object.entries(roster())
     .filter(([name]) => !taken.has(name) && name.toLowerCase().includes(query))
     .slice(0, 8);
@@ -123,9 +143,9 @@ function searchResults(q) {
     </button>`).join('');
 }
 
-function addPlayer(name) {
-  const info = roster()[name];
-  if (!info || sess().players.some(p => p.name === name)) return;
+function addPlayer(name, fallback) {
+  const info = roster()[name] || fallback;
+  if (!info || !name || sess().players.some(p => p.name === name)) return;
   const n = holesFor(sess().side).length;
   sess().players.push({
     name,
@@ -152,8 +172,13 @@ function removePlayer(i) {
 
 function setSide(side) {
   if (sess().started && hasAnyScore()) return;
-  sess().side = side;
-  const n = holesFor(side).length;
+  // 18 holes is front, then the back, with this same group. It is chosen here,
+  // not added after the round has started.
+  sess().sideChosen = true;
+  sess().eighteen = side === '18';
+  sess().side = side === '18' ? 'front' : side;
+  sess().completedSegments = [];
+  const n = holesFor(sess().side).length;
   for (const p of sess().players) {
     const prev = sess().scores[p.name] || [];
     const next = Array(n).fill(null);
@@ -182,18 +207,37 @@ function startRound() {
   commit();
 }
 
-function loadFav(i) {
-  const fav = readFavs()[i];
-  if (!fav) return;
-  sess().side = fav.side || 'back';
+function loadGroup(side, names) {
+  sess().sideChosen = true;
+  sess().eighteen = side === '18';
+  sess().side = side === '18' ? 'front' : (side || 'back');
   sess().players = [];
   sess().scores = {};
   sess().started = false;
   sess().hole = 0;
-  for (const name of fav.players || []) addPlayer(name);
+  sess().completedSegments = [];
+  for (const name of names || []) addPlayer(name, { team: '', hcp: 0 });
   addOpen = false;
   persist();
   commit({ scoreMode: 'setup' });
+}
+
+function loadFav(i) {
+  const fav = readFavs()[i];
+  if (!fav) return;
+  loadGroup(fav.side, fav.players);
+}
+
+function loadRecent(i) {
+  const round = readHistory()[i];
+  if (!round) return;
+  loadGroup(round.side, round.players);
+}
+
+function historyDate() {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric'
+  }).format(new Date());
 }
 
 function pick(pi, score) {
@@ -206,17 +250,55 @@ function pick(pi, score) {
   commit();
 }
 
+function frontNineComplete() {
+  const holes = holesFor('front');
+  return sess().players.length > 0 && sess().players.every(p => {
+    const row = sess().scores[p.name] || [];
+    return holes.every((_, i) => row[i] != null && row[i] !== '');
+  });
+}
+
+function rollToBackNine() {
+  if (!sess().eighteen || sess().side !== 'front' || sess().completedSegments.length) return false;
+  if (!frontNineComplete()) return false;
+  const purposes = {};
+  for (const p of sess().players) {
+    purposes[p.name] = {
+      purpose: p.purpose || sess().cardType || 'league_night',
+      targetDate: p.targetDate || sess().targetDate || null,
+      targetWeek: p.targetWeek || null
+    };
+  }
+  sess().completedSegments.push({
+    side: 'front',
+    scores: JSON.parse(JSON.stringify(sess().scores)),
+    purposes
+  });
+  sess().side = 'back';
+  sess().hole = 0;
+  const n = holesFor('back').length;
+  for (const p of sess().players) sess().scores[p.name] = Array(n).fill(null);
+  persist();
+  commit({ scoreMode: 'hole', sheet: null });
+  return true;
+}
+
 function nav(dir) {
   const holes = holesFor(sess().side);
   const next = sess().hole + dir;
   if (next < 0) return;
-  if (next >= holes.length) { openReview(); return; }
+  if (next >= holes.length) {
+    if (rollToBackNine()) return;
+    openReview();
+    return;
+  }
   sess().hole = next;
   persist();
   commit();
 }
 
 function openReview() {
+  if (rollToBackNine()) return;
   state.cardTypeStep = 1;
   commit({ sheet: 'cardtype' });
 }
@@ -255,20 +337,20 @@ function renderHole() {
   const cards = sess().players.map((p, pi) => {
     const val = (sess().scores[p.name] || [])[hi];
     const t = thru(p.name);
-    const rel = t.toPar;
     const btns = range.map(s => {
-      const under = s < par;
-      const isPar = s === par;
-      const sel = val === s;
-      const cls = ['b', under ? 'u' : '', isPar ? 'par' : '', sel ? 'sel' : ''].filter(Boolean).join(' ');
-      return html`<button class="${raw(cls)}" type="button" data-pick data-pi="${pi}" data-score="${s}">${s}${isPar ? raw('<small>PAR</small>') : ''}</button>`;
-    }).join('');
+        const shape = scoreShape(s, par);
+        const isPar = s === par;
+        const sel = val === s;
+        const cls = ['b', shape, isPar ? 'par' : '', sel ? 'sel' : ''].filter(Boolean).join(' ');
+        return html`<button class="${raw(cls)}" type="button" data-pick data-pi="${pi}" data-score="${s}">${s}${isPar ? raw('<small>PAR</small>') : ''}</button>`;
+      }).join('');
+      const total = runningTotal(t.n, holes.length, t.gross, p.hcp);
     return html`
       <div class="pcard ${val != null ? 'done-p' : ''}">
         <div class="pline">
           <div><span class="who">${shortName(p.name, names)}</span><span class="t-small hcp">HCP ${p.hcp}</span></div>
-          <div>${t.n
-            ? raw(`<span class="vs num ${rel < 0 ? 'neg' : ''}">${toParText(rel)}</span><span class="t-small thru">thru ${t.last}</span>`)
+          <div>${total
+            ? raw(`<span class="vs num">${total}</span>`)
             : raw('<span class="vs num faint">—</span>')}</div>
         </div>
         <div class="btns">${raw(btns)}</div>
@@ -282,7 +364,7 @@ function renderHole() {
     <div class="score-top ${showLive ? 'compact' : ''}">
       <div class="hdr row between">
         <button class="back" type="button" data-action="home">‹ Home</button>
-        <span class="pill sage">${sideLabel(sess().side)}</span>
+        <span class="pill sage">${sess().eighteen ? '18 holes · ' + sideLabel(sess().side) : sideLabel(sess().side)}</span>
         <button class="text-btn" type="button" data-action="review">Review</button>
       </div>
       <div class="holeinfo">
@@ -305,13 +387,40 @@ function renderHole() {
       <div class="cards">${raw(cards)}</div>
       <div class="row gap8 nav">
         <button class="btn ghost" type="button" data-nav="-1" ${prevHole ? '' : 'disabled'}>‹ Hole ${prevHole || hole}</button>
-        <button class="btn forest" type="button" data-nav="1">${last ? 'Review' : ('Hole ' + nextHole + ' ›')}</button>
+        <button class="btn forest" type="button" data-nav="1">${last ? (sess().eighteen && sess().side === 'front' ? 'Back 9 ›' : 'Review') : ('Hole ' + nextHole + ' ›')}</button>
       </div>
     </div>`;
 }
 
+function resumeCard() {
+  const s = sess();
+  if (!s.started && !hasAnyScore()) return '';
+  const info = resumeSummary(s);
+  if (!info) return '';
+  return `<div class="card pad resume-card">
+    <div class="t-label">Resume round</div>
+    <div class="who mt4">${esc(info.names)}</div>
+    <p class="t-small mt4">${esc(info.side)} · on hole ${info.hole}</p>
+    <div class="row gap8 mt12">
+      <button class="btn forest" type="button" data-action="resume">Resume</button>
+      <button class="btn ghost" type="button" data-action="discard">Discard</button>
+    </div>
+  </div>`;
+}
+
+function ensureDefaultSide() {
+  const s = sess();
+  if (s.sideChosen || s.started || s.eighteen || hasAnyScore() || (s.players && s.players.length)) return;
+  const side = defaultCardSide(state.league, todayISO());
+  if (side !== 'front' && side !== 'back') return;
+  s.side = side;
+  s.hole = 0;
+}
+
 function renderSetup() {
+  ensureDefaultSide();
   const favs = readFavs();
+  const history = readHistory();
   const players = sess().players.map((p, i) => html`
     <div class="chip">
       <div><div class="who">${p.name}</div><div class="t-small">Team ${p.team} · HCP ${p.hcp}</div></div>
@@ -325,16 +434,19 @@ function renderSetup() {
         <span></span>
       </div>
       <p class="t-small mt8">Same one-tap card as Monday night. Names stay in the order you add them. Mixed teams are fine.</p>
+      ${raw(resumeCard())}
       ${favs.length ? raw(`<div class="favs">${favs.map((f, i) => `<button class="fav" type="button" data-fav="${i}"><b>${esc(f.name)}</b><span>${esc(sideLabel(f.side))} · ${(f.players || []).length} players</span></button>`).join('')}</div>`) : ''}
+      ${history.length ? raw(`<div class="t-label mt16">Recent rounds</div><div class="favs">${history.map((r, i) => `<button class="fav" type="button" data-recent="${i}"><b>${esc((r.players || []).map(n => String(n).split(' ')[0]).join(', '))}</b><span>${esc([r.date, sideLabel(r.side), r.summary].filter(Boolean).join(' · '))}</span><span>Tap to start a new card with this group</span></button>`).join('')}</div>`) : ''}
       <div class="card pad mt16">
         <input id="setup-search" class="search" placeholder="Search player name" autocomplete="off">
         <div id="setup-results"></div>
         <div class="chips">${players ? raw(players) : raw('<div class="empty">No players added yet</div>')}</div>
       </div>
       <div class="seg mt16">
-        ${raw(['front', 'back', '18'].map(side => `<button type="button" class="${sess().side === side ? 'on' : ''}" data-side="${esc(side)}">${side === '18' ? '18 holes' : esc(sideLabel(side))}</button>`).join(''))}
+        ${raw(['front', 'back', '18'].map(side => `<button type="button" class="${(sess().eighteen ? '18' : sess().side) === side ? 'on' : ''}" data-side="${esc(side)}">${side === '18' ? '18 holes' : esc(sideLabel(side))}</button>`).join(''))}
       </div>
-      <p class="t-small mt8">${sideRange(sess().side)}</p>
+      <p class="t-small mt8">${sess().eighteen ? 'Front 9, then the back 9. Same group.' : sideRange(sess().side)}</p>
+      ${raw(weekSideNote())}
       <p id="setup-err" class="err" hidden>Add at least one player to start.</p>
       <button class="btn forest mt16" type="button" data-action="start-round">Start scoring</button>
       <div class="row gap8 mt12">
@@ -348,17 +460,20 @@ function segmentBlock(side, scoreMap, editable) {
   const pars = parsFor(side);
   const holes = holesFor(side);
   return sess().players.map(p => {
-    const scores = scoreMap[p.name] || Array(pars.length).fill(null);
-    const filled = scores.every(v => v != null);
-    const gross = scores.reduce((a, b) => a + (b || 0), 0);
-    const net = gross - (+p.hcp || 0);
+    const scores = scoresForPlayer(scoreMap, p.name, pars.length);
+    const summary = summarizeScores(scores, p.hcp);
     const dots = scores.map((s, i) => `<span class="hd ${dotClass(s, pars[i])}">${s == null ? '·' : s}</span>`).join('');
     const tag = (p.purpose && p.purpose !== 'league_night') ? (' · ' + purposeLabel(p.purpose)) : '';
+    const label = summary.empty
+      ? 'No scores'
+      : summary.complete
+        ? (summary.gross + ' gross · ' + summary.net + ' net')
+        : 'Incomplete';
     return html`
       <div class="rev">
         <div class="row between">
           <span class="who">${p.name}<span class="t-small">${tag}</span></span>
-          <span class="num ${filled ? '' : 'warn'}">${filled ? (gross + ' gross · ' + net + ' net') : 'Incomplete'}</span>
+          <span class="num ${summary.complete ? '' : 'warn'}">${label}</span>
         </div>
         <div class="dots">${raw(dots)}</div>
         ${editable ? raw(`<div class="purpose-row">
@@ -384,12 +499,27 @@ function purposeLabel(type) {
   return 'League';
 }
 
+function weekSideNote() {
+  const week = defaultSideWeek(state.league, todayISO());
+  const side = week && defaultCardSide(state.league, todayISO());
+  if (!week || !side) return '';
+  return html`<p class="t-small">Week ${week} plays the ${sideLabel(side)}. You can still pick a different side.</p>`;
+}
+
 function renderReview() {
+  const parts = draftParts();
+  const note = skippedNote(parts);
+  const savedNines = sess().completedSegments.length;
+  const waitingOnBack = sess().eighteen && sess().side === 'front' && !savedNines;
   const blocks = sess().completedSegments.map(seg => segmentBlock(seg.side, seg.scores, false)).join('')
     + segmentBlock(sess().side, sess().scores, true);
-  const other = sess().side === 'back' ? 'Front' : 'Back';
-  const canAdd = sess().side !== '18' && sess().completedSegments.length < 1;
   const wk = cardWeek(state.league, sess().targetDate);
+  const roundLabel = sess().eighteen ? '18 holes' : sideLabel(sess().side);
+  const reason = waitingOnBack
+    ? 'Finish the front 9, then play the back 9. An 18-hole card submits both nines together.'
+    : submitBlockReason(parts);
+  const needsCode = !readPlayerCode();
+  const block = reason || (needsCode ? 'Enter the last 4 digits of your phone number before sending a card.' : '');
   return html`
     <div class="page sheet-page">
       <div class="hdr row between">
@@ -397,12 +527,16 @@ function renderReview() {
         <span class="serif t-title">Review</span>
         <button class="text-btn" type="button" data-action="back-hole">Edit</button>
       </div>
-      <p class="t-small mt8">Week ${wk} · ${sideLabel(sess().side)} · ${sess().players.length} player${sess().players.length === 1 ? '' : 's'}</p>
+      <p class="t-small mt8">Week ${wk} · ${roundLabel} · ${sess().players.length} player${sess().players.length === 1 ? '' : 's'}</p>
       <div class="card mt16">${raw(blocks)}</div>
-      ${canAdd ? raw(`<button class="btn ghost mt12" type="button" data-action="second-nine">Play the ${other} 9 too</button>`) : ''}
-      <button class="btn forest mt16" type="button" data-action="submit" id="submit-btn">Submit card to the league</button>
+      ${savedNines && !sess().eighteen ? raw('<p class="t-small mt12">This saved card already has another nine on it. Submit both together, or discard the round and start a new card.</p>') : ''}
+      <p class="t-small mt12" ${note ? '' : raw('hidden')}>${note}</p>
+      <p class="err mt12" ${block ? '' : raw('hidden')}>${block}</p>
+      ${needsCode ? raw(playerPanelHtml({ id: 'league-pass-score' })) : ''}
+      <button class="btn forest mt16" type="button" data-action="submit" id="submit-btn" ${block ? raw('disabled') : ''}>Submit card to the league</button>
       <p id="submit-status" class="status-line" hidden></p>
-      <p class="t-small mt8">The commissioner sees the card before it is official. If the network fails, your mail app opens with the same scores.</p>
+      <button class="btn ghost mt12" type="button" data-action="email-card" id="email-backup" hidden>Email this card instead</button>
+      <p class="t-small mt8">Submit sends this card to the league. Email is a backup you choose after a send that was not confirmed.</p>
     </div>`;
 }
 
@@ -413,27 +547,6 @@ function renderSubmitted() {
       <p class="mt12">${state.submitNote}</p>
       <button class="btn forest mt16" type="button" data-action="done">Done</button>
     </div>`;
-}
-
-function addSecondNine() {
-  const purposes = {};
-  for (const p of sess().players) {
-    purposes[p.name] = { purpose: p.purpose || 'league_night', targetDate: p.targetDate || null };
-  }
-  sess().completedSegments.push({
-    side: sess().side,
-    scores: JSON.parse(JSON.stringify(sess().scores)),
-    purposes
-  });
-  const next = sess().side === 'back' ? 'front' : 'back';
-  sess().side = next;
-  sess().hole = 0;
-  const n = holesFor(next).length;
-  for (const p of sess().players) sess().scores[p.name] = Array(n).fill(null);
-  persist();
-  state.cardTypeStep = 1;
-  state.pendingNine = true;
-  commit({ sheet: 'cardtype', scoreMode: 'hole' });
 }
 
 export function renderSaveFav() {
@@ -456,7 +569,7 @@ export function bindSaveFav(root) {
 }
 
 export function leagueDateChoices() {
-  return calendarOf(state.league).map(c => ({
+  return nearestLeagueDates(calendarOf(state.league), todayISO()).map(c => ({
     date: c.date,
     label: new Date(c.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
       + (c.week ? ' · Week ' + c.week : '')
@@ -527,56 +640,68 @@ function applyType(type, date) {
     p.targetDate = date || null;
     p.targetWeek = type === 'play_ahead' ? week : null;
   }
-  state.pendingNine = false;
+  if (sess().eighteen) {
+    for (const seg of sess().completedSegments) {
+      const purposes = {};
+      for (const p of sess().players) {
+        purposes[p.name] = {
+          purpose: p.purpose,
+          targetDate: p.targetDate || null,
+          targetWeek: p.targetWeek || null
+        };
+      }
+      seg.purposes = purposes;
+    }
+  }
   persist();
   commit({ sheet: null, scoreMode: 'review' });
 }
 
-function buildSegment(side, scoreMap, purposes) {
-  const holes = holesFor(side);
+function draftParts() {
+  const session = sess();
+  // A new front or back card has no completed segment. An 18-hole card, or a
+  // round already saved with two nines, keeps the earlier nine here and sends both.
+  const chunks = [
+    ...session.completedSegments.map(seg => ({
+      side: seg.side,
+      holes: holesFor(seg.side),
+      scoreMap: seg.scores,
+      purposes: seg.purposes
+    })),
+    {
+      side: session.side,
+      holes: holesFor(session.side),
+      scoreMap: session.scores,
+      purposes: null
+    }
+  ];
+  return chunks.map(chunk => buildSegmentEntries({
+    side: chunk.side,
+    holes: chunk.holes,
+    players: session.players,
+    scoreMap: chunk.scoreMap,
+    purposes: chunk.purposes,
+    fallbackTargetWeek: session.targetWeek
+  }));
+}
+
+function cardMeta() {
   return {
-    side,
-    entries: sess().players.map(p => {
-      const s = scoreMap[p.name] || Array(holes.length).fill(null);
-      const gross = s.reduce((a, b) => a + (b || 0), 0);
-      const scores = {};
-      holes.forEach((h, i) => { scores[h] = s[i] == null ? null : s[i]; });
-      const pp = purposes && purposes[p.name]
-        ? purposes[p.name]
-        : { purpose: p.purpose || 'league_night', targetDate: p.targetDate || null };
-      return {
-        name: p.name,
-        team: p.team,
-        hcp: p.hcp,
-        purpose: pp.purpose || 'league_night',
-        targetDate: pp.targetDate || null,
-        targetWeek: (pp.purpose === 'play_ahead' ? (pp.targetWeek || sess().targetWeek || null) : null),
-        side,
-        gross,
-        net: gross - p.hcp,
-        scores
-      };
-    })
+    week: cardWeek(state.league, sess().targetDate),
+    date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+    cardType: sess().cardType || 'league_night'
   };
 }
 
-function payload() {
-  const wk = cardWeek(state.league, sess().targetDate);
-  const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  const segments = [
-    ...sess().completedSegments.map(seg => buildSegment(seg.side, seg.scores, seg.purposes)),
-    buildSegment(sess().side, sess().scores, null)
-  ];
-  return {
-    week: wk,
-    date: today,
-    cardType: sess().cardType || 'league_night',
-    segments
-  };
+function preparedCard() {
+  return assembleSubmission(draftParts(), cardMeta(), {
+    cardId: sess().cardId || '',
+    fp: sess().cardFp || ''
+  });
 }
 
 function emailBody(data) {
-  let body = `WGL Card — Week ${data.week}\nDate: ${data.date}\n\n`;
+  let body = `WGL Card — Week ${data.week}\nDate: ${data.date}\nCard id: ${data.cardId}\n\n`;
   for (const seg of data.segments) {
     const sideLbl = seg.side === 'back' ? 'BACK 9 (Holes 10–18)' : seg.side === '18' ? '18 HOLES' : 'FRONT 9 (Holes 1–9)';
     body += `=== ${sideLbl} ===\n`;
@@ -589,36 +714,91 @@ function emailBody(data) {
   return body;
 }
 
+function unconfirmedMessage(err) {
+  if (err && err.rejected) {
+    const detail = err.body && err.body.error ? String(err.body.error) : '';
+    const short = detail.length > 180 ? detail.slice(0, 177) + '…' : detail;
+    return 'The league server rejected this card' + (short ? ': ' + short : '.');
+  }
+  if (err && err.name === 'AbortError') {
+    return 'Timed out waiting for the league server. This card was not confirmed, and it may still have arrived. Sending it again can flag both copies for the commissioner. Use email only if you are sure it did not go through.';
+  }
+  return 'The league server did not confirm this card. It may still have arrived. Sending it again can flag both copies for the commissioner. Use email only if you are sure it did not go through.';
+}
+
+let submitLock = false;
+
+function emailCard() {
+  const built = preparedCard();
+  if (!built.ok) return;
+  sess().cardId = built.cardId;
+  sess().cardFp = built.fp;
+  persist();
+  const data = built.payload;
+  const sub = encodeURIComponent('WGL Card Wk' + data.week + ' – ' + data.date);
+  window.location.href = `mailto:${SCORE_EMAIL}?subject=${sub}&body=${encodeURIComponent(emailBody(data))}`;
+}
+
 async function submitCard(root) {
+  if (submitLock) return;
+  const built = preparedCard();
   const btn = root.querySelector('#submit-btn');
   const status = root.querySelector('#submit-status');
+  const emailBtn = root.querySelector('#email-backup');
+  if (!built.ok) {
+    if (status) {
+      status.hidden = false;
+      status.className = 'err mt8';
+      status.textContent = built.reason;
+    }
+    return;
+  }
+  if (!readPlayerCode()) {
+    if (status) {
+      status.hidden = false;
+      status.className = 'err mt8';
+      status.textContent = 'Enter the last 4 digits of your phone number before sending a card.';
+    }
+    return;
+  }
+  submitLock = true;
   if (btn) btn.disabled = true;
+  if (emailBtn) emailBtn.hidden = true;
   if (status) {
     status.hidden = false;
+    status.className = 'status-line';
     status.textContent = 'Sending…';
   }
-  const data = payload();
+  sess().cardId = built.cardId;
+  sess().cardFp = built.fp;
+  persist();
   try {
-    const out = await postScript(data);
-    const rows = out && out.rows;
-    const dupes = out && out.dupes;
-    state.submitNote = out && out.ok
-      ? ('Card received — ' + (rows || 0) + ' score' + (rows === 1 ? '' : 's') + ' recorded.'
-        + (dupes ? ' ' + dupes + ' flagged for the commissioner as a possible duplicate.' : ''))
-      : 'Card submitted.';
+    const out = await submitScorecard(withPlayerCode(built.payload));
+    const rows = out.rows;
+    const dupes = out.dupes;
+    rememberRound(roundFromSession(sess(), historyDate()));
+    state.submitNote = 'Card received — ' + (rows || 0) + ' score' + (rows === 1 ? '' : 's') + ' recorded.'
+      + (dupes ? ' ' + dupes + ' flagged for the commissioner as a possible duplicate.' : '');
     sess().players = [];
     sess().scores = {};
     sess().hole = 0;
     sess().started = false;
     sess().completedSegments = [];
+    sess().eighteen = false;
+    sess().sideChosen = false;
+    sess().cardId = '';
+    sess().cardFp = '';
     persist();
+    submitLock = false;
     commit({ scoreMode: 'review', sheet: null });
   } catch (err) {
-    if (status) status.textContent = 'Network problem — opening email backup…';
+    submitLock = false;
     if (btn) btn.disabled = false;
-    const sub = encodeURIComponent('WGL Card Wk' + data.week + ' – ' + data.date);
-    setTimeout(() => {
-      window.location.href = `mailto:${SCORE_EMAIL}?subject=${sub}&body=${encodeURIComponent(emailBody(data))}`;
-    }, 600);
+    if (status) {
+      status.hidden = false;
+      status.className = 'err mt8';
+      status.textContent = unconfirmedMessage(err);
+    }
+    if (emailBtn) emailBtn.hidden = false;
   }
 }

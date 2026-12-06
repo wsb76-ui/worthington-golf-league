@@ -1,5 +1,5 @@
 import { HOLES } from './course.js';
-import { GREENS, haversineYards, playsLike, yardages } from './greens.js';
+import { GREENS, greenTopo, haversineYards, playsLike, yardages } from './greens.js';
 import { boost, poke, setDesired, snapshotNow, subscribe } from './gps-watch.js';
 import { commit, go } from './state.js';
 import { html, raw } from './format.js';
@@ -41,7 +41,7 @@ function paintStrip(root) {
   const fix = snap.fix;
   const box = el.querySelector('[data-yards]');
   if (!fix || !g) {
-    box.textContent = snap.status === 'denied' ? 'Location is off' : 'Acquiring GPS…';
+    box.textContent = snap.status === 'denied' ? 'Location is off' : (snap.status === 'acquiring' ? 'Acquiring GPS…' : 'Open the map');
     return;
   }
   const y = yardages(g, fix.coords.latitude, fix.coords.longitude);
@@ -61,7 +61,7 @@ export function attachStrip(root) {
 export function gpsStripHtml() {
   return `<button class="gps-strip" type="button" data-gps-strip data-action="gps">
     <span class="t-label">Yardages</span>
-    <span data-yards>Acquiring GPS…</span>
+    <span data-yards>Open the map</span>
     <span class="text-btn">Map</span>
   </button>`;
 }
@@ -201,6 +201,7 @@ export function renderElev() {
     <div class="modal" role="dialog">
       <div class="serif t-head">Hole ${hole} green</div>
       <p class="t-small mt8">${g && g.e ? 'Surveyed green ' + g.e + ' ft' : 'No elevation for this hole.'}${you != null ? ' · you ' + you + ' ft' : ''}</p>
+      ${g ? greenTopo(g) : ''}
       <p class="mt12">${y.play || 'Waiting for a steady altitude.'}</p>
       <p class="t-small mt8">Front ${y.front} · Center ${y.center} · Back ${y.back}. One yard of carry for every three feet of rise or drop, same as the live card.</p>
       <button class="btn forest mt16" type="button" data-close-sheet>Close</button>

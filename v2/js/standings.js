@@ -1,6 +1,6 @@
 import { PLAYOFF_FIRST } from './config.js';
-import { html, lastName, placeWord, raw, toParText } from './format.js';
-import { captainLabel, playoffBracket, playerBoard, teamStandings } from './scoring.js';
+import { html, lastName, money, placeWord, raw, toParText } from './format.js';
+import { captainLabel, moneyLeaders, payoutWeeks, playoffBracket, playerBoard, teamStandings } from './scoring.js';
 import { playedWeeks } from './home.js';
 import { commit, state } from './state.js';
 import { backBar } from './ui.js';
@@ -29,12 +29,14 @@ function teamList(table, weeks) {
   const rows = table.rows.map((r, i) => {
     const cap = captainLabel(roster, r.team);
     const cut = i === 4 ? '<div class="cutline">Playoff line</div>' : '';
+    const wk = weekCell(r.last);
     return `${i === 4 ? cut : ''}<div class="trow ${r.team === myTeam ? 'me' : ''}">
       <div class="rk num">${r.rank}</div>
       <div class="grow">
         <div class="who">Team ${r.team}${r.team === myTeam ? ' <span class="pill sage you">You</span>' : ''}</div>
         ${cap ? `<div class="t-small">Capt. ${escName(lastName(cap))}</div>` : ''}
       </div>
+      <div class="wk num${wk.short ? ' short' : ''}">${wk.text}${wk.short ? '⚠' : ''}</div>
       <div class="right">
         <div class="num total">${r.season.toLocaleString('en-US')}</div>
         <div class="t-small num">${r.gap ? '+' + r.gap.toLocaleString('en-US') : '—'}</div>
@@ -42,10 +44,44 @@ function teamList(table, weeks) {
     </div>`;
   }).join('');
   const bracket = playoffBracket(table, weeks);
-  return `<div class="card flush mt16">${rows}</div>
-    <p class="foot">4 lowest nets count each week · +50 per missing card</p>
+  const head = `<div class="stand-head"><span></span><span class="t-label">Team</span><span class="t-label">Wk ${table.lastReg}</span><span class="t-label">Season</span></div>`;
+  return `<div class="card flush mt16">${head}${rows}</div>
+    <p class="foot">4 lowest nets count each week. ⚠ means that team was short a card.</p>
     ${bracket ? bracketHtml(bracket, table) : ''}
+    ${seasonSkins()}
+    ${leadersCard()}
     ${payoutCard()}`;
+}
+
+function weekCell(cell) {
+  if (!cell || cell.score == null || Number.isNaN(+cell.score)) return { text: '—', short: false };
+  return { text: String(cell.score), short: !!cell.penalty };
+}
+
+function seasonSkins() {
+  const payouts = (state.league && state.league.weeklyPayouts) || {};
+  const weeks = payoutWeeks(payouts);
+  if (!weeks.length) return '';
+  const body = weeks.map(week => {
+    const payout = payouts[week];
+    const rows = [];
+    for (const skin of payout.skins || []) {
+      rows.push(`<div class="trow"><div class="grow"><div class="who">${escName(skin.player)}</div><div class="t-small">Skin · hole ${escName(skin.hole)}</div></div><div class="num">${money(skin.amount)}</div></div>`);
+    }
+    if (payout.lowNet && payout.lowNet.player) {
+      rows.push(`<div class="trow"><div class="grow"><div class="who">${escName(payout.lowNet.player)}</div><div class="t-small">Low net</div></div><div class="num">${money(payout.lowNet.amount)}</div></div>`);
+    }
+    return `<div class="t-label week-lab">Week ${week}</div>${rows.join('')}`;
+  }).join('');
+  return `<div class="card flush mt16"><div class="t-label pad-lab">Skins and low net</div>${body}</div>`;
+}
+
+function leadersCard() {
+  const leaders = moneyLeaders((state.league && state.league.weeklyPayouts) || {});
+  if (!leaders.length) return '';
+  const medal = rank => (rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : String(rank));
+  const rows = leaders.map(row => `<div class="trow"><div class="rk">${medal(row.rank)}</div><div class="grow who">${escName(row.name)}</div><div class="num">${money(row.amount)}</div></div>`).join('');
+  return `<div class="card flush mt16"><div class="t-label pad-lab">Season money leaders</div>${rows}</div>`;
 }
 
 function escName(s) {
@@ -125,7 +161,7 @@ function playerList() {
       </div>
       ${spark(me.series)}
     </div>` : `<button class="card pad hcp-card mt16 id-prompt" type="button" data-action="identity">
-      <div><div class="t-label">Your handicap</div><div class="who mt4">Set your name</div></div>
+      <div><div class="t-label">Your handicap</div><div class="who mt4">Sign in</div></div>
     </button>`;
   const body = rows.map(r => `<div class="trow ${r.name === state.identity ? 'me' : ''}">
       <div class="rk num">${r.rank}</div>

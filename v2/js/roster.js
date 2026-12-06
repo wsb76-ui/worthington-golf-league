@@ -1,4 +1,5 @@
 import { html, raw } from './format.js';
+import { bindPlayerCode, hasPhoneBook, phoneFor, phoneGateHtml, playerPanelHtml } from './passcode.js';
 import { backBar } from './ui.js';
 import { commit, state } from './state.js';
 
@@ -8,7 +9,10 @@ let picked = '';
 
 function players() {
   return Object.entries((state.league && state.league.players) || {})
-    .map(([name, v]) => ({ name, ...v }))
+    .map(([name, v]) => {
+      const info = v || {};
+      return { name, team: info.team, hcp: info.hcp };
+    })
     .sort((a, b) => a.team - b.team || a.hcp - b.hcp || a.name.localeCompare(b.name));
 }
 
@@ -29,7 +33,8 @@ function rosterHtml() {
   const q = query.trim().toLowerCase();
   const list = players().filter(p => !q || p.name.toLowerCase().includes(q));
   let team = 0;
-  let html = `<input id="roster-q" class="search mt16" placeholder="Search players" value="${escapeAttr(query)}" autocomplete="off">`;
+  let html = phoneGateHtml();
+  html += `<input id="roster-q" class="search mt16" placeholder="Search players" value="${escapeAttr(query)}" autocomplete="off">`;
   for (const p of list) {
     if (p.team !== team) {
       team = p.team;
@@ -37,7 +42,9 @@ function rosterHtml() {
     }
     const bank = ((state.league.banked || {})[p.name] || []).length;
     const badge = bank ? ` <span class="pill sage">🏦 ${bank}</span>` : '';
-    html += `<button class="hub" type="button" data-player="${escapeAttr(p.name)}"><b>${escapeAttr(p.name)}${badge}</b><span>HCP ${p.hcp}</span></button>`;
+    const phone = phoneFor(p.name);
+    const phoneText = phone ? ' · ' + escapeAttr(phone) : '';
+    html += `<button class="hub" type="button" data-player="${escapeAttr(p.name)}"><span class="grow"><b>${escapeAttr(p.name)}${badge}</b><span class="t-small">HCP ${p.hcp}${phoneText}</span></span><span class="pill sage">Info</span></button>`;
   }
   if (!list.length) html += '<p class="empty">No matching player.</p>';
   return html;
@@ -92,13 +99,16 @@ export function renderPlayer() {
     const hit = ((state.weeks[w] && state.weeks[w].players) || []).find(e => e.name === p.name);
     if (hit) rounds.push({ w, ...hit });
   });
-  const tel = p.phone ? p.phone.replace(/\D/g, '') : '';
+  const phone = phoneFor(p.name);
+  const tel = phone ? phone.replace(/\D/g, '') : '';
+  const phoneBlock = hasPhoneBook()
+    ? `<p class="mt12">${phone ? escapeAttr(phone) : 'No phone on file'}</p>${tel ? `<a class="btn forest mt12" href="tel:${tel}">Call</a>` : ''}`
+    : `<p class="mt12">Enter the last 4 digits of your phone number to see phone numbers.</p>${playerPanelHtml({ id: 'league-pass-player' })}`;
   return `<div class="modal-scrim" data-close-sheet>
     <div class="modal" role="dialog">
       <div class="serif t-head">${escapeAttr(p.name)}</div>
       <p class="t-small mt4">Team ${p.team} · Handicap ${p.hcp}</p>
-      <p class="mt12">${p.phone ? escapeAttr(p.phone) : 'No phone on file'}</p>
-      ${tel ? `<a class="btn forest mt12" href="tel:${tel}">Call</a>` : ''}
+      ${phoneBlock}
       ${bank.length ? `<div class="t-label mt16">Banked cards</div>` + bank.map(b =>
         `<div class="row between mt8"><span>${bankLine(b)}</span></div>`).join('') : ''}
       ${rounds.length ? `<div class="t-label mt16">Rounds</div>` + rounds.slice(0, 12).map(r =>
@@ -131,7 +141,12 @@ export function bindRoster(root) {
     }
   });
   root.querySelectorAll('[data-player]').forEach(b => b.addEventListener('click', () => {
-    picked = b.querySelector('b') ? b.querySelector('b').textContent : b.dataset.player;
+    // The visible label includes the bank badge ("Wes Barton 🏦 9"), so the
+    // name has to come from the attribute. textContent misses every player
+    // the popup exists for.
+    picked = b.dataset.player || '';
+    if (!picked) return;
     commit({ sheet: 'player' });
   }));
+  bindPlayerCode(root);
 }

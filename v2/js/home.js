@@ -1,5 +1,5 @@
 import { COURSE, FIRST_TEE, LEAGUE_NAME, PLAYOFF_FIRST, TZ } from './config.js';
-import { nineTitle, sideForWeek, sideRange } from './course.js';
+import { leagueSide, nineTitle, sideRange } from './course.js';
 import { html, lastName, longDate, placeWord, raw, todayISO } from './format.js';
 import { avatar, svg, windArrow } from './ui.js';
 import { commit, go, saveSession, state } from './state.js';
@@ -41,10 +41,43 @@ export function playedWeeks(weeks, league) {
   return out;
 }
 
+// Monday: tonight and the next two league dates. Any other day: the last
+// league date plus the next two, so a late card can still name last night.
+export function nearestLeagueDates(calendar, today) {
+  const sorted = (calendar || []).filter(c => c && c.date).slice().sort((a, b) => a.date < b.date ? -1 : 1);
+  if (!sorted.length) return [];
+  const monday = today && new Date(today + 'T12:00:00').getDay() === 1;
+  let idx = sorted.findIndex(c => c.date >= today);
+  if (idx < 0) idx = sorted.length;
+  const start = monday ? idx : Math.max(0, idx - 1);
+  return sorted.slice(start, start + 3);
+}
+
 export function weekForDate(league, iso) {
   if (!iso) return null;
   const hit = calendarOf(league).find(c => c.date === iso);
   return hit ? +hit.week : null;
+}
+
+// The week a brand-new card should follow: tonight if it is on the calendar,
+// otherwise the nearest league date (last Monday once the week has started).
+export function defaultSideWeek(league, today) {
+  const cal = calendarOf(league);
+  if (today) {
+    const exact = cal.find(c => c.date === today);
+    if (exact) return +exact.week;
+  }
+  const nearest = nearestLeagueDates(cal, today);
+  if (nearest.length && nearest[0].week) return +nearest[0].week;
+  const fallback = league && league.settings && +league.settings.week;
+  return fallback || null;
+}
+
+export function defaultCardSide(league, today) {
+  const week = defaultSideWeek(league, today);
+  if (!week) return null;
+  const side = leagueSide(league, week);
+  return side === 'front' || side === 'back' ? side : null;
 }
 
 // The Monday the card is for, then today's league night, then settings.week.
@@ -63,8 +96,32 @@ function teeLine(settings) {
   return 'First group ' + FIRST_TEE;
 }
 
-function story(ctx) {
-  const settings = (state.league && state.league.settings) || {};
+function weekdayIndex(iso) {
+  if (!iso) return null;
+  const label = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' })
+    .format(new Date(iso + 'T17:00:00Z'));
+  return { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[label];
+}
+
+// Tue–Sat after a league Monday. Sunday stays "up next" for the coming week.
+function afterLeagueDay(ctx) {
+  if (!ctx.cal.length || !ctx.last) return false;
+  const leagueDow = weekdayIndex(ctx.cal[0].date);
+  const todayDow = weekdayIndex(ctx.today);
+  return leagueDow != null && todayDow > leagueDow;
+}
+
+function latestPlayedWeek(weeks, league, fallback) {
+  const nums = Object.keys(playedWeeks(weeks, league)).map(Number).filter(n => !Number.isNaN(n));
+  return nums.length ? Math.max(...nums) : fallback;
+}
+
+export function homeLead(league, weeks) {
+  return story(leagueContext(league), league, weeks || {});
+}
+
+function story(ctx, league, weeks) {
+  const settings = (league && league.settings) || {};
   if (!ctx.focus) {
     return {
       eyebrow: LEAGUE_NAME,
@@ -73,7 +130,7 @@ function story(ctx) {
     };
   }
   const week = ctx.focus.week;
-  const side = sideForWeek(week);
+  const side = leagueSide(league, week);
   const when = longDate(ctx.focus.date);
   const eyebrow = 'Week ' + week + ' · ' + when;
   if (ctx.todayEv) {
@@ -81,15 +138,7 @@ function story(ctx) {
     return {
       eyebrow,
       title: playoff || (nineTitle(side) + ' tonight'),
-      sub: COURSE + ' · ' + teeLine(settings)
-    };
-  }
-  if (ctx.upcoming && ctx.upcoming.date > ctx.today) {
-    const days = Math.round((new Date(ctx.upcoming.date + 'T12:00:00') - new Date(ctx.today + 'T12:00:00')) / 86400000);
-    return {
-      eyebrow: 'Week ' + ctx.upcoming.week + ' · ' + longDate(ctx.upcoming.date),
-      title: days === 1 ? 'Tomorrow' : days + ' days',
-      sub: 'Next league night · ' + COURSE
+      sub: 'Cards due by 8:45 PM'
     };
   }
   if (ctx.seasonOver) {
@@ -107,6 +156,22 @@ function story(ctx) {
       eyebrow: lastReg ? ('Through week ' + lastReg.week) : 'Season complete',
       title: 'Season complete',
       sub: COURSE + ' · Butler, PA'
+    };
+  }
+  if (afterLeagueDay(ctx)) {
+    const played = latestPlayedWeek(weeks, league, ctx.last.week);
+    return {
+      eyebrow: 'Week ' + played,
+      title: 'Results in',
+      sub: 'Scores have been posted'
+    };
+  }
+  if (ctx.upcoming && ctx.upcoming.date > ctx.today) {
+    const days = Math.round((new Date(ctx.upcoming.date + 'T12:00:00') - new Date(ctx.today + 'T12:00:00')) / 86400000);
+    return {
+      eyebrow: 'Week ' + ctx.upcoming.week + ' · ' + longDate(ctx.upcoming.date),
+      title: days === 1 ? 'Tomorrow' : days + ' days',
+      sub: 'Next league night · ' + COURSE
     };
   }
   return {
@@ -155,14 +220,14 @@ export function renderHome() {
   const league = state.league || {};
   const roster = league.players || {};
   const ctx = leagueContext(league);
-  const s = story(ctx);
+  const s = homeLead(league, state.weeks);
   const weeks = playedWeeks(state.weeks, league);
   const standings = teamStandings(weeks);
   const race = raceCopy(standings.rows, state.identity, roster);
   const playoffNight = ctx.todayEv && (+ctx.todayEv.week === 18 || +ctx.todayEv.week === 19);
   const champs = seasonChampion(standings, weeks);
   const group = state.session.players || [];
-  const side = group.length ? state.session.side : (ctx.focus ? sideForWeek(ctx.focus.week) : 'back');
+  const side = group.length ? state.session.side : (ctx.focus ? leagueSide(league, ctx.focus.week) : 'back');
   const names = group.map(p => lastName(p.name)).join(' · ');
   const wx = state.weather;
 
@@ -172,7 +237,7 @@ export function renderHome() {
         <img src="./assets/crest.png" alt="" width="30" height="30">
         <div class="serif brand-name">${LEAGUE_NAME}</div>
         <button class="gear" type="button" data-go="settings" aria-label="Settings">⚙</button>
-        <button class="avatar avatar-btn" type="button" data-action="identity" aria-label="Choose your name">${state.identity ? initials(state.identity) : '•'}</button>
+        <button class="avatar avatar-btn" type="button" data-action="identity" aria-label="You">${state.identity ? initials(state.identity) : '•'}</button>
       </div>
       <div class="page hero-copy">
         <div class="eyebrow">${s.eyebrow}</div>
@@ -294,7 +359,9 @@ function escKeep(s) {
 export function bindHome(root) {
   const start = root.querySelector('[data-action=start]');
   if (start) start.addEventListener('click', () => {
-    if (state.session.players.length) {
+    if (state.session.started) {
+      state.scoreMode = 'setup';
+    } else if (state.session.players.length) {
       state.session.started = true;
       state.scoreMode = 'hole';
       saveSession();
