@@ -95,8 +95,6 @@ export function bindScore(root) {
   if (submit) submit.addEventListener('click', () => submitCard(root));
   const email = root.querySelector('[data-action=email-card]');
   if (email) email.addEventListener('click', () => emailCard());
-  const nine = root.querySelector('[data-action=second-nine]');
-  if (nine) nine.addEventListener('click', addSecondNine);
   root.querySelectorAll('[data-purpose]').forEach(b => b.addEventListener('click', () => {
     const p = sess().players[+b.dataset.pi];
     if (!p) return;
@@ -384,7 +382,7 @@ function renderSetup() {
         <div class="chips">${players ? raw(players) : raw('<div class="empty">No players added yet</div>')}</div>
       </div>
       <div class="seg mt16">
-        ${raw(['front', 'back', '18'].map(side => `<button type="button" class="${sess().side === side ? 'on' : ''}" data-side="${esc(side)}">${side === '18' ? '18 holes' : esc(sideLabel(side))}</button>`).join(''))}
+        ${raw((sess().side === '18' ? ['front', 'back', '18'] : ['front', 'back']).map(side => `<button type="button" class="${sess().side === side ? 'on' : ''}" data-side="${esc(side)}">${side === '18' ? '18 holes' : esc(sideLabel(side))}</button>`).join(''))}
       </div>
       <p class="t-small mt8">${sideRange(sess().side)}</p>
       <p id="setup-err" class="err" hidden>Add at least one player to start.</p>
@@ -443,10 +441,9 @@ function renderReview() {
   const parts = draftParts();
   const reason = submitBlockReason(parts);
   const note = skippedNote(parts);
+  const savedNines = sess().completedSegments.length;
   const blocks = sess().completedSegments.map(seg => segmentBlock(seg.side, seg.scores, false)).join('')
     + segmentBlock(sess().side, sess().scores, true);
-  const other = sess().side === 'back' ? 'Front' : 'Back';
-  const canAdd = sess().side !== '18' && sess().completedSegments.length < 1;
   const wk = cardWeek(state.league, sess().targetDate);
   return html`
     <div class="page sheet-page">
@@ -457,7 +454,7 @@ function renderReview() {
       </div>
       <p class="t-small mt8">Week ${wk} · ${sideLabel(sess().side)} · ${sess().players.length} player${sess().players.length === 1 ? '' : 's'}</p>
       <div class="card mt16">${raw(blocks)}</div>
-      ${canAdd ? raw(`<button class="btn ghost mt12" type="button" data-action="second-nine">Play the ${other} 9 too</button>`) : ''}
+      ${savedNines ? raw('<p class="t-small mt12">This saved card already has another nine on it. Submit both together, or discard the round and start a new card.</p>') : ''}
       <p class="t-small mt12" ${note ? '' : raw('hidden')}>${note}</p>
       <p class="err mt12" ${reason ? '' : raw('hidden')}>${reason}</p>
       <button class="btn forest mt16" type="button" data-action="submit" id="submit-btn" ${reason ? raw('disabled') : ''}>Submit card to the league</button>
@@ -474,27 +471,6 @@ function renderSubmitted() {
       <p class="mt12">${state.submitNote}</p>
       <button class="btn forest mt16" type="button" data-action="done">Done</button>
     </div>`;
-}
-
-function addSecondNine() {
-  const purposes = {};
-  for (const p of sess().players) {
-    purposes[p.name] = { purpose: p.purpose || 'league_night', targetDate: p.targetDate || null };
-  }
-  sess().completedSegments.push({
-    side: sess().side,
-    scores: JSON.parse(JSON.stringify(sess().scores)),
-    purposes
-  });
-  const next = sess().side === 'back' ? 'front' : 'back';
-  sess().side = next;
-  sess().hole = 0;
-  const n = holesFor(next).length;
-  for (const p of sess().players) sess().scores[p.name] = Array(n).fill(null);
-  persist();
-  state.cardTypeStep = 1;
-  state.pendingNine = true;
-  commit({ sheet: 'cardtype', scoreMode: 'hole' });
 }
 
 export function renderSaveFav() {
@@ -527,9 +503,7 @@ export function leagueDateChoices() {
 export function renderCardType() {
   const step = state.cardTypeStep || 1;
   const dates = leagueDateChoices();
-  const nineName = sess().side === 'back' ? 'back' : 'front';
   const body = step === 1 ? html`
-      ${state.pendingNine ? raw('<button class="choice" type="button" data-type="same">Same as the first 9</button>') : ''}
       <button class="choice" type="button" data-type="league_night">League night</button>
       <p class="t-small">Counts on the Monday you pick. Play ahead is the same idea for a later Monday, if you are posting early.</p>
       <button class="choice" type="button" data-type="play_ahead">Play ahead</button>
@@ -542,7 +516,7 @@ export function renderCardType() {
       <div class="modal" role="dialog">
         <div class="row between">
           ${step === 2 ? raw('<button class="text-btn" type="button" data-action="type-back">Back</button>') : raw('<span></span>')}
-          <div class="serif t-head">${step === 1 ? (state.pendingNine ? 'What\'s the ' + nineName + ' 9 for?' : 'What kind of card?') : 'Which Monday?'}</div>
+          <div class="serif t-head">${step === 1 ? 'What kind of card?' : 'Which Monday?'}</div>
           <span></span>
         </div>
         <div class="choices mt16">${raw(body && body.__raw ? body.__raw : body)}</div>
@@ -553,12 +527,6 @@ export function renderCardType() {
 export function bindCardType(root) {
   root.querySelectorAll('[data-type]').forEach(b => b.addEventListener('click', () => {
     const type = b.dataset.type;
-    if (type === 'same') {
-      state.pendingNine = false;
-      persist();
-      commit({ sheet: null, scoreMode: 'hole' });
-      return;
-    }
     if (type === 'league_night' || type === 'play_ahead') {
       state.cardKind = type;
       state.cardTypeStep = 2;
@@ -596,13 +564,14 @@ function applyType(type, date) {
     p.targetDate = date || null;
     p.targetWeek = type === 'play_ahead' ? week : null;
   }
-  state.pendingNine = false;
   persist();
   commit({ sheet: null, scoreMode: 'review' });
 }
 
 function draftParts() {
   const session = sess();
+  // New cards never add a second nine. completedSegments is only a round
+  // that was already saved with two nines, so that round can still be sent.
   const chunks = [
     ...session.completedSegments.map(seg => ({
       side: seg.side,
