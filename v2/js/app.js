@@ -1,4 +1,4 @@
-import { fetchLive, loadLeagueJson, loadVerifiedWeeks, mergeWeeks } from './api.js';
+import { fetchLive, leagueDataChanged, loadLeagueJson, loadVerifiedWeeks, mergeWeeks, shouldRefreshLeague } from './api.js';
 import { setAsOf } from './format.js';
 import { bindHome, isLeagueNight, refreshWeather, renderHome } from './home.js';
 import { bindIdentity, renderIdentity } from './identity.js';
@@ -126,19 +126,37 @@ function bindOverlay(root) {
 
 subscribe(draw);
 
-async function boot() {
+let leagueFetchedAt = 0;
+
+function syncText(source) {
+  if (source === 'cache') return 'Offline copy';
+  return 'Updated ' + new Date().toLocaleTimeString('en-US', {
+    hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'
+  });
+}
+
+async function loadLeague({ force = false } = {}) {
+  const now = Date.now();
+  if (!shouldRefreshLeague(leagueFetchedAt, now, force)) return;
+  leagueFetchedAt = now;
   try {
     const [verified, loaded] = await Promise.all([loadVerifiedWeeks(), loadLeagueJson()]);
+    if (!force && state.league && !leagueDataChanged(state.league, loaded.json)) return;
     commit({
       league: loaded.json,
       weeks: mergeWeeks(verified, loaded.json),
       verified,
       status: 'ready',
-      syncLabel: loaded.source === 'cache' ? 'Offline copy' : ('Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }))
+      syncLabel: syncText(loaded.source)
     });
   } catch (err) {
-    commit({ status: 'error', syncLabel: err.message || 'Offline' });
+    if (!state.league) commit({ status: 'error', syncLabel: err.message || 'Offline' });
+    else commit({ syncLabel: 'Offline copy' });
   }
+}
+
+async function boot() {
+  await loadLeague({ force: true });
   refreshWeather();
   refreshLive();
   maybeWelcome();
@@ -171,7 +189,9 @@ async function refreshLive() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') refreshLive();
+  if (document.visibilityState !== 'visible') return;
+  loadLeague();
+  refreshLive();
 });
 setInterval(() => {
   if (document.visibilityState === 'visible') refreshLive();

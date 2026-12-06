@@ -1,9 +1,9 @@
-import { SCORE_EMAIL } from './config.js';
+import { SCORE_EMAIL, TZ } from './config.js';
 import { HOLES, holesFor, parsFor, runningTotal, scoreRange, scoreShape, sideLabel, sideRange } from './course.js';
 import { esc, html, raw, shortName, todayISO } from './format.js';
 import { calendarOf, cardWeek, isLeagueNight, nearestLeagueDates } from './home.js';
 import { bindLive, renderBestStrip } from './live.js';
-import { commit, go, readFavs, saveFav, saveSession, state } from './state.js';
+import { commit, go, readFavs, readHistory, rememberRound, roundFromSession, saveFav, saveSession, state } from './state.js';
 import { postScript } from './api.js';
 import { assembleSubmission, buildSegmentEntries, scoresForPlayer, skippedNote, submitBlockReason, summarizeScores } from './card-payload.js';
 import { svg } from './ui.js';
@@ -54,6 +54,7 @@ export function bindScore(root) {
     commit({ scoreMode: 'setup' });
   });
   root.querySelectorAll('[data-fav]').forEach(b => b.addEventListener('click', () => loadFav(+b.dataset.fav)));
+  root.querySelectorAll('[data-recent]').forEach(b => b.addEventListener('click', () => loadRecent(+b.dataset.recent)));
   const search = root.querySelector('#setup-search');
   if (search) search.addEventListener('input', () => {
     const box = root.querySelector('#setup-results');
@@ -128,9 +129,9 @@ function searchResults(q) {
     </button>`).join('');
 }
 
-function addPlayer(name) {
-  const info = roster()[name];
-  if (!info || sess().players.some(p => p.name === name)) return;
+function addPlayer(name, fallback) {
+  const info = roster()[name] || fallback;
+  if (!info || !name || sess().players.some(p => p.name === name)) return;
   const n = holesFor(sess().side).length;
   sess().players.push({
     name,
@@ -187,18 +188,35 @@ function startRound() {
   commit();
 }
 
-function loadFav(i) {
-  const fav = readFavs()[i];
-  if (!fav) return;
-  sess().side = fav.side || 'back';
+function loadGroup(side, names) {
+  sess().side = side || 'back';
   sess().players = [];
   sess().scores = {};
   sess().started = false;
   sess().hole = 0;
-  for (const name of fav.players || []) addPlayer(name);
+  sess().completedSegments = [];
+  for (const name of names || []) addPlayer(name, { team: '', hcp: 0 });
   addOpen = false;
   persist();
   commit({ scoreMode: 'setup' });
+}
+
+function loadFav(i) {
+  const fav = readFavs()[i];
+  if (!fav) return;
+  loadGroup(fav.side, fav.players);
+}
+
+function loadRecent(i) {
+  const round = readHistory()[i];
+  if (!round) return;
+  loadGroup(round.side, round.players);
+}
+
+function historyDate() {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric'
+  }).format(new Date());
 }
 
 function pick(pi, score) {
@@ -317,6 +335,7 @@ function renderHole() {
 
 function renderSetup() {
   const favs = readFavs();
+  const history = readHistory();
   const players = sess().players.map((p, i) => html`
     <div class="chip">
       <div><div class="who">${p.name}</div><div class="t-small">Team ${p.team} · HCP ${p.hcp}</div></div>
@@ -331,6 +350,7 @@ function renderSetup() {
       </div>
       <p class="t-small mt8">Same one-tap card as Monday night. Names stay in the order you add them. Mixed teams are fine.</p>
       ${favs.length ? raw(`<div class="favs">${favs.map((f, i) => `<button class="fav" type="button" data-fav="${i}"><b>${esc(f.name)}</b><span>${esc(sideLabel(f.side))} · ${(f.players || []).length} players</span></button>`).join('')}</div>`) : ''}
+      ${history.length ? raw(`<div class="t-label mt16">Recent rounds</div><div class="favs">${history.map((r, i) => `<button class="fav" type="button" data-recent="${i}"><b>${esc((r.players || []).map(n => String(n).split(' ')[0]).join(', '))}</b><span>${esc([r.date, sideLabel(r.side), r.summary].filter(Boolean).join(' · '))}</span><span>Tap to start a new card with this group</span></button>`).join('')}</div>`) : ''}
       <div class="card pad mt16">
         <input id="setup-search" class="search" placeholder="Search player name" autocomplete="off">
         <div id="setup-results"></div>
@@ -663,6 +683,7 @@ async function submitCard(root) {
     const out = await postScript(built.payload);
     const rows = out.rows;
     const dupes = out.dupes;
+    rememberRound(roundFromSession(sess(), historyDate()));
     state.submitNote = 'Card received — ' + (rows || 0) + ' score' + (rows === 1 ? '' : 's') + ' recorded.'
       + (dupes ? ' ' + dupes + ' flagged for the commissioner as a possible duplicate.' : '');
     sess().players = [];
