@@ -346,6 +346,7 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 }
 .hub:first-child { border-top: 0; }
 .hub b { font-weight: 600; }
+.hub .grow { display: flex; flex-direction: column; gap: 2px; color: var(--ink); }
 .hub span { color: var(--muted); font-size: 13px; }
 .gear { border: 0; background: transparent; color: #F4EFE2; font-size: 18px; padding: 4px; }
 .gps-strip {

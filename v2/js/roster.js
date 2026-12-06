@@ -37,7 +37,8 @@ function rosterHtml() {
     }
     const bank = ((state.league.banked || {})[p.name] || []).length;
     const badge = bank ? ` <span class="pill sage">🏦 ${bank}</span>` : '';
-    html += `<button class="hub" type="button" data-player="${escapeAttr(p.name)}"><b>${escapeAttr(p.name)}${badge}</b><span>HCP ${p.hcp}</span></button>`;
+    const phone = p.phone ? ' · ' + escapeAttr(p.phone) : '';
+    html += `<button class="hub" type="button" data-player="${escapeAttr(p.name)}"><span class="grow"><b>${escapeAttr(p.name)}${badge}</b><span class="t-small">HCP ${p.hcp}${phone}</span></span><span class="pill sage">Info</span></button>`;
   }
   if (!list.length) html += '<p class="empty">No matching player.</p>';
   return html;
