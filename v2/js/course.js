@@ -98,14 +98,28 @@ export function nineTitle(side) {
   return 'Front nine';
 }
 
-// One-tap range from the live scorecard: eagle (par−2, floored at 1) through double par.
+// Scorecard mark for a gross score against par. The same class is used on the
+// score buttons and the review dots.
+//   eagle   <= -2   two circles
+//   birdie  == -1   one circle
+//   (none)  ==  0   plain, no shape
+//   bogey   == +1   one square
+//   dbl     >= +2   two squares (double bogey or worse)
 export function scoreShape(score, par) {
-  const delta = score - par;
+  if (score == null || score === '' || par == null || par === '') return '';
+  const delta = Number(score) - Number(par);
+  if (!Number.isFinite(delta)) return '';
   if (delta <= -2) return 'eagle';
   if (delta === -1) return 'birdie';
-  if (delta === 2) return 'dbl';
-  if (delta >= 3) return 'dbl2';
+  if (delta === 1) return 'bogey';
+  if (delta >= 2) return 'dbl';
   return '';
+}
+
+// Review-dot class. Same shapes as scoreShape, plus plain par and a blank hole.
+export function scoreDotClass(score, par) {
+  if (score == null || score === '') return 'miss';
+  return scoreShape(score, par) || 'par';
 }
 
 export function runningTotal(count, holeCount, gross, hcp) {
@@ -114,6 +128,7 @@ export function runningTotal(count, holeCount, gross, hcp) {
   return 'thru ' + count + ' · ' + gross;
 }
 
+// One-tap range: eagle (par−2, floored at 1) through double par.
 export function scoreRange(par) {
   const lo = Math.max(1, par - 2);
   const hi = par * 2;

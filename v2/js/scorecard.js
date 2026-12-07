@@ -1,5 +1,5 @@
 import { SCORE_EMAIL, TZ } from './config.js';
-import { HOLES, holesFor, parsFor, resumeSummary, runningTotal, scoreRange, scoreShape, sideLabel, sideRange } from './course.js';
+import { HOLES, holesFor, parsFor, resumeSummary, runningTotal, scoreDotClass, scoreRange, scoreShape, sideLabel, sideRange } from './course.js';
 import { esc, html, raw, shortName, todayISO } from './format.js';
 import { calendarOf, cardWeek, defaultCardSide, defaultSideWeek, isLeagueNight, nearestLeagueDates } from './home.js';
 import { bindLive, renderBestStrip } from './live.js';
@@ -342,7 +342,12 @@ function renderHole() {
         const isPar = s === par;
         const sel = val === s;
         const cls = ['b', shape, isPar ? 'par' : '', sel ? 'sel' : ''].filter(Boolean).join(' ');
-        return html`<button class="${raw(cls)}" type="button" data-pick data-pi="${pi}" data-score="${s}">${s}${isPar ? raw('<small>PAR</small>') : ''}</button>`;
+        // The button stays a rounded tap target. The mark is a fixed square
+        // or circle drawn around the number, so par stays unmarked.
+        const body = shape
+          ? raw(`<span class="mk${s >= 10 ? ' two' : ''}"><span class="n">${s}</span></span>`)
+          : raw(`${s}${isPar ? '<small>PAR</small>' : ''}`);
+        return html`<button class="${raw(cls)}" type="button" data-pick data-pi="${pi}" data-score="${s}">${body}</button>`;
       }).join('');
       const total = runningTotal(t.n, holes.length, t.gross, p.hcp);
     return html`
@@ -462,7 +467,10 @@ function segmentBlock(side, scoreMap, editable) {
   return sess().players.map(p => {
     const scores = scoresForPlayer(scoreMap, p.name, pars.length);
     const summary = summarizeScores(scores, p.hcp);
-    const dots = scores.map((s, i) => `<span class="hd ${dotClass(s, pars[i])}">${s == null ? '·' : s}</span>`).join('');
+    const dots = scores.map((s, i) => {
+      const wide = s != null && s !== '' && Number(s) >= 10 ? ' two' : '';
+      return `<span class="hd ${scoreDotClass(s, pars[i])}${wide}">${s == null ? '·' : s}</span>`;
+    }).join('');
     const tag = (p.purpose && p.purpose !== 'league_night') ? (' · ' + purposeLabel(p.purpose)) : '';
     const label = summary.empty
       ? 'No scores'
@@ -481,16 +489,6 @@ function segmentBlock(side, scoreMap, editable) {
         </div>`) : ''}
       </div>`;
   }).join('') + html`<div class="t-small pad-note">${sideLabel(side)} · holes ${holes[0]}–${holes[holes.length - 1]}</div>`;
-}
-
-function dotClass(score, par) {
-  if (score == null) return 'miss';
-  const d = score - par;
-  if (d <= -2) return 'eagle';
-  if (d === -1) return 'bird';
-  if (d === 0) return 'par';
-  if (d === 1) return 'bog';
-  return 'dbl';
 }
 
 function purposeLabel(type) {
