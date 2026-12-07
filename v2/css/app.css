@@ -244,15 +244,53 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
   font-size: 19px; font-weight: 600; color: var(--ink); padding: 0;
 }
 .b.u { color: var(--clay); }
-.b.par { background: var(--card); box-shadow: inset 0 0 0 1.5px var(--forest); }
+.b.par { background: var(--card); box-shadow: none; }
 .b.par small { font-size: 9px; font-weight: 600; letter-spacing: .06em; color: var(--forest); margin-top: 1px; line-height: 1; }
 .b.sel { background: var(--forest); color: #F7F2E4; box-shadow: 0 4px 10px -4px rgba(30,59,40,.6); }
 .b.sel.u { background: var(--clay); color: #FBF3E8; box-shadow: 0 4px 10px -4px rgba(181,84,43,.6); }
 .b.sel small { color: #D9E2CF; }
-.b.birdie { border-radius: 50%; }
-.b.eagle { border-radius: 50%; outline: 2px solid currentColor; outline-offset: 2px; }
-.b.dbl { border-radius: 4px; }
-.b.dbl2 { border-radius: 4px; outline: 2px solid currentColor; outline-offset: 2px; }
+/* Shapes are an inner outline, not the button's own radius. Par and any
+   unmarked score keep the rounded 12px tap target with no square. */
+.b.birdie,
+.b.eagle { --mark: var(--forest); }
+.b.bogey,
+.b.dbl { --mark: var(--clay); }
+.b.sel.birdie,
+.b.sel.eagle,
+.b.sel.bogey,
+.b.sel.dbl { --mark: #F7F2E4; }
+.b .mk {
+  position: relative;
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--mark);
+  color: var(--mark);
+  background: transparent;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+}
+.b .mk .n { position: relative; z-index: 1; }
+.b .mk.two { font-size: 14px; letter-spacing: -.04em; }
+.b.birdie .mk,
+.b.eagle .mk { border-radius: 50%; }
+.b.bogey .mk,
+.b.dbl .mk { border-radius: 0; }
+.b.eagle .mk::after,
+.b.dbl .mk::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 2px solid var(--mark);
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+}
 .best {
   margin: 10px 12px 0; min-height: 34px; border-radius: 11px; background: var(--clay-soft);
   display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 13px; color: #7A3A1E;
@@ -287,15 +325,29 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .rev:first-child { border-top: 0; }
 .dots { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .hd {
-  width: 26px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
-  font-size: 12px; font-weight: 700; background: #F1ECDD; color: var(--ink);
+  position: relative;
+  box-sizing: border-box;
+  width: 28px; height: 28px; flex: 0 0 auto;
+  border-radius: 0; border: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; background: transparent; color: var(--ink);
 }
-.hd.bird { border-radius: 50%; background: var(--clay-soft); color: var(--clay); }
-.hd.eagle { border-radius: 50%; background: var(--gold-soft); color: #8A6A1F; box-shadow: inset 0 0 0 1.5px var(--gold); }
-.hd.par { background: var(--sage-soft); color: var(--forest); }
-.hd.bog { background: #F6EFE2; }
-.hd.dbl { border-radius: 4px; background: var(--clay-soft); color: var(--clay); }
-.hd.miss { color: var(--faint); }
+.hd.birdie,
+.hd.eagle { --mark: var(--forest); color: var(--forest); border: 2px solid var(--mark); border-radius: 50%; }
+.hd.bogey,
+.hd.dbl { --mark: var(--clay); color: var(--clay); border: 2px solid var(--mark); border-radius: 0; }
+.hd.eagle::after,
+.hd.dbl::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 2px solid var(--mark);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.hd.two { font-size: 10px; letter-spacing: -.04em; }
+.hd.par { color: var(--forest); background: transparent; border: 0; border-radius: 0; }
+.hd.miss { color: var(--faint); background: transparent; border: 0; }
 .purpose-row { display: flex; gap: 6px; margin-top: 8px; }
 .mini {
   border-radius: 8px; border: 1.5px solid var(--line); background: var(--card); color: var(--muted);
@@ -362,6 +414,8 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .compact .pline { padding-bottom: 7px; }
 @media (max-width: 360px) {
   .b { font-size: 16px; }
+  .b .mk { width: 30px; height: 30px; font-size: 15px; }
+  .b .mk.two { font-size: 12px; }
   .t-display { font-size: 30px; }
 }
 .tabbar { display: none !important; }
